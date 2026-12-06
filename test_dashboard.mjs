@@ -24,18 +24,19 @@ const catalog={strategies:[{id:"6t",label:"Mock 6T",cash:"10000",params,switch:t
 let requests=[],saved=null,presetStore=[],trackStore=[];
 const credentials={get:async()=>saved,store:async c=>{stored.push(c.id);saved=c;return c;},preventSilentAccess:async()=>{}};
 class PasswordCredential{constructor(v){Object.assign(this,v,{type:"password"});}}
-const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){}},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.includes("/v1/tracking")){
+const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){},confirm:()=>true},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.includes("/v1/tracking")){
 const endpoint=url.split("/v1/tracking")[1];let data;
 if(endpoint===""&&init.method==="GET")data={tracks:trackStore.slice()};
-else if(endpoint===""){const q=JSON.parse(init.body),p=presetStore.find(x=>x.id===q.preset_id);const t={id:"track_test",preset_id:p.id,label:p.label,symbol:p.params.symbol,signal_symbol:p.params.signal_symbol,start:q.start,source:q.source,cash:p.cash,enabled:true,status:"ok",last_session:"2026-12-04",latest_snapshot:{session:"2026-12-04",data_version:35,equity:"11000",cash:"100",holdings:{SOXL:30},total_return:.1,daily_return:.01,mdd:-.02,buys_today:1,sells_today:0}};
+else if(endpoint===""){const q=JSON.parse(init.body),p=catalog.strategies.find(x=>x.id===q.preset_id);const t={id:"track_test",preset_id:p.id,label:p.label,symbol:p.params.symbol,signal_symbol:p.params.signal_symbol,start:q.start,source:q.source,cash:p.cash,enabled:true,status:"ok",last_session:"2026-12-04",latest_snapshot:{session:"2026-12-04",data_version:35,equity:"11000",cash:"100",holdings:{SOXL:30},total_return:.1,daily_return:.01,mdd:-.02,buys_today:1,sells_today:0}};
 trackStore.push(t);data=t;}
 else if(endpoint.endsWith("/history"))data={track:trackStore[0],history:[trackStore[0].latest_snapshot]};
 else if(endpoint.endsWith("/report"))data=ctx.mockResult;
 else if(endpoint.endsWith("/state")){trackStore[0]={...trackStore[0],enabled:JSON.parse(init.body).enabled};data=trackStore[0];}
 else if(endpoint.endsWith("/refresh"))data=trackStore[0];
+else if(endpoint.endsWith("/delete")){assert.equal(JSON.parse(init.body).confirm,true);data={id:trackStore[0].id,deleted:true};trackStore.shift();}
 else throw Error("Unexpected tracking endpoint");
 return {ok:true,status:200,json:async()=>data};}
-if(url.endsWith("/v1/presets")){const b=JSON.parse(init.body);const entry={id:"user_"+presetStore.length,label:b.name,saved:true,base_strategy:b.strategy,switch:b.strategy==="6t",params:b.regime?{...b.params,...b.regime}:b.params,cash:b.cash};presetStore.push(entry);return {ok:true,status:200,json:async()=>entry};}return {ok:true,status:200,json:async()=>url.endsWith("/v1/catalog")?catalog:{source_options:[{id:"auto",label:"자동 선택"}],period_options:[{id:"blackswan",last_day:3908,enabled:false}]}};},setTimeout});
+if(url.includes("/v1/presets/")&&url.endsWith("/delete")){assert.equal(JSON.parse(init.body).confirm,true);const id=url.split("/v1/presets/")[1].split("/")[0];presetStore=presetStore.filter(x=>x.id!==id);return {ok:true,status:200,json:async()=>({id,deleted:true})};}if(url.endsWith("/v1/presets")){const b=JSON.parse(init.body);const entry={id:"user_"+presetStore.length,label:b.name,saved:true,base_strategy:b.strategy,switch:b.strategy==="6t",params:b.regime?{...b.params,...b.regime}:b.params,cash:b.cash};presetStore.push(entry);return {ok:true,status:200,json:async()=>entry};}return {ok:true,status:200,json:async()=>url.endsWith("/v1/catalog")?catalog:{source_options:[{id:"auto",label:"자동 선택"}],period_options:[{id:"blackswan",last_day:3908,enabled:false}]}};},setTimeout});
 vm.runInContext(app,ctx);
 await new Promise(r=>setImmediate(r));
 $("endpoint").value=base;$("token").value=mockToken;
@@ -85,7 +86,10 @@ console.log("PASS: editable IBS/dongpa/WTR, named server preset serialization an
 console.log("PASS: native credential attributes/store/restore/opt-out; zero first-tier validation, virtual flag & exact parameters, chart legend, no-trade warning");
 
 $("nav-tracking").onclick();await new Promise(r=>setImmediate(r));
-assert.equal($("tracking-panel").hidden,false);assert.equal($("tracking-preset").value,"user_0");
+assert.equal($("tracking-panel").hidden,false);assert.equal($("tracking-preset").value,"6t");
+assert.deepEqual($("tracking-preset").children.map(x=>x.value),catalog.strategies.map(x=>x.id));
+assert.match($("tracking-preset").children[0].textContent,/기본/);
+assert.match($("tracking-preset").children.at(-1).textContent,/내 프리셋/);
 assert.equal($("tracking-start").value,"2026-12-04");assert.equal($("tracking-register").disabled,false);
 assert.equal($("tracking-cash").value,"$10,000.00");
 await $("tracking-form").onsubmit({preventDefault(){}});
@@ -97,5 +101,14 @@ await actions()[3].onclick();assert.equal(trackStore[0].enabled,false);assert.eq
 await actions()[3].onclick();assert.equal(trackStore[0].enabled,true);
 await actions()[0].onclick();assert.equal($("tracking-panel").hidden,true);
 assert.match($("runname").textContent,/데일리 추적/);assert.equal($("filter").disabled,true);
+$("nav-tracking").onclick();await new Promise(r=>setImmediate(r));
+ctx.window.confirm=()=>false;await actions()[4].onclick();assert.equal(trackStore.length,1);
+ctx.window.confirm=()=>true;await actions()[4].onclick();assert.equal(trackStore.length,0);assert.equal($("report").hidden,true);
+$("nav-research").onclick();$("strategy").value="user_0";vm.runInContext("chooseStrategy()",ctx);await new Promise(r=>setImmediate(r));
+assert.equal($("delete-preset").disabled,false);
+ctx.window.confirm=()=>false;await $("delete-preset").onclick();assert.equal(presetStore.length,1);
+ctx.window.confirm=()=>true;await $("delete-preset").onclick();assert.equal(presetStore.length,0);assert.equal($("delete-preset").disabled,true);
+$("nav-tracking").onclick();await new Promise(r=>setImmediate(r));
+assert.equal($("tracking-preset").children.length,4);assert.equal($("tracking-register").disabled,false);
 $("disconnect").onclick();assert.equal($("tracking-history-panel").hidden,true);assert.equal($("tracking-list").children.length,0);
-console.log("PASS: daily tracking registration, history/report, refresh, pause/resume, disconnect clears private data");
+console.log("PASS: all presets, track registration/history/report/refresh/pause, independent confirmed deletions, disconnect");
