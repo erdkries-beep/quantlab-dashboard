@@ -11,7 +11,7 @@ class Node{
   append(...children){this.children.push(...children);}
   replaceChildren(...children){this.children=children;if(this.tag==="select")this.value=children[0]?.value||"";}
   setAttribute(k,v){this[k]=String(v);}
-  addEventListener(){}
+  addEventListener(event, handler){this["on"+event]=handler;}
   scrollIntoView(){}
 }
 const map=new Map([...html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)].map(m=>[m[2],new Node(m[1])]));
@@ -20,11 +20,11 @@ const $=s=>{if(!map.has(s))map.set(s,new Node());return map.get(s);};
 const prefs=new Map(),mockToken="test-only-credential-not-real-123456789",base="https://research.test/quantlab-api",stored=[];
 const regimes=Object.fromEntries(["바닥","중간","천장"].map(n=>[n,{tiers:[{share:"0",buy:"-0.03",sell:"0.01",hold:5},...Array.from({length:5},()=>({share:"0.2",buy:"0.01",sell:"0.02",hold:10}))],buy_on_moc:true,fixed_quantity:false,no_buy_on_sale:false}]));
 const params={symbol:"SOXL",signal_symbol:"SOXX",regimes,virtual_first:false,indicator:"rsi_wilder",lookback:14,lower:"45",upper:"69"};
-const catalog={strategies:[{id:"6t",label:"Mock 6T",cash:"10000",params,switch:true}],symbols:["SOXL","SOXX"],indicators:[{id:"rsi_wilder",label:"RSI",threshold_unit:"rsi_points",lookback_unit:"weeks"}],latest:"2026-12-04",data_version:35};
-let requests=[],saved=null;
+const catalog={strategies:[{id:"6t",label:"Mock 6T",cash:"10000",params,switch:true},{id:"ibs",label:"IBS",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",sma:200,fee:0,sec:0,regimes:{"상승장":{split:3,hold:6,buy:.25,sell:.95},"하락장":{split:3,hold:6,buy:.37,sell:.60}}},switch:false},{id:"dongpa",label:"동파",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",split:7,rsi:10,regimes:{AG:{buy:.05,sell:.025,hold:7},SF:{buy:.03,sell:.002,hold:30}}},switch:false},{id:"wtr",label:"위대리 · 일간 정규화",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",divisor:2,buy_rates:[0,.5,.5,1,1.3],sell_rates:[1,1,.5,.333,.333]},switch:false}],symbols:["SOXL","SOXX"],indicators:[{id:"rsi_wilder",label:"RSI",threshold_unit:"rsi_points",lookback_unit:"weeks"}],latest:"2026-12-04",data_version:35};
+let requests=[],saved=null,presetStore=[];
 const credentials={get:async()=>saved,store:async c=>{stored.push(c.id);saved=c;return c;},preventSilentAccess:async()=>{}};
 class PasswordCredential{constructor(v){Object.assign(this,v,{type:"password"});}}
-const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){}},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);return {ok:true,status:200,json:async()=>url.endsWith("/v1/catalog")?catalog:{source_options:[{id:"auto",label:"자동 선택"}],period_options:[{id:"blackswan",last_day:3908,enabled:false}]}};},setTimeout});
+const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){}},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.endsWith("/v1/presets")){const b=JSON.parse(init.body);const entry={id:"user_"+presetStore.length,label:b.name,saved:true,base_strategy:b.strategy,switch:b.strategy==="6t",params:b.regime?{...b.params,...b.regime}:b.params,cash:b.cash};presetStore.push(entry);return {ok:true,status:200,json:async()=>entry};}return {ok:true,status:200,json:async()=>url.endsWith("/v1/catalog")?catalog:{source_options:[{id:"auto",label:"자동 선택"}],period_options:[{id:"blackswan",last_day:3908,enabled:false}]}};},setTimeout});
 vm.runInContext(app,ctx);
 await new Promise(r=>setImmediate(r));
 $("endpoint").value=base;$("token").value=mockToken;
@@ -53,4 +53,22 @@ $("remember").checked=true;$("endpoint").value="";await vm.runInContext("restore
 assert.match($("connection").textContent,/DB v35/);
 assert.equal(stored.length,1);
 assert.equal(JSON.stringify([...prefs]).includes(mockToken),false);
+$("strategy").value="ibs";vm.runInContext("chooseStrategy()",ctx);
+assert.equal($("individual-editor").hidden,false);
+vm.runInContext('individualFields.find(f=>f.path.join(".")==="regimes.상승장.split").input.value="5"; syncIndividual()',ctx);
+vm.runInContext('individualFields.find(f=>f.path.join(".")==="regimes.상승장.buy").input.value="22.5"; syncIndividual()',ctx);
+assert.equal(vm.runInContext('readIndividual().regimes["상승장"].split',ctx),5);
+assert.equal(vm.runInContext('readIndividual().regimes["상승장"].buy',ctx),.225);
+$("preset-name").value="Mock personal IBS";await vm.runInContext("savePreset()",ctx);
+assert.equal($("strategy").value,"user_0");assert.equal(presetStore[0].params.regimes["상승장"].split,5);assert.match($("preset-status").textContent,/저장 완료/);
+assert.equal(vm.runInContext('readIndividual().regimes["상승장"].buy',ctx),.225);
+$("strategy").value="dongpa";vm.runInContext("chooseStrategy()",ctx);
+vm.runInContext('individualFields.find(f=>f.path.join(".")==="regimes.AG.hold").input.value="12"; syncIndividual()',ctx);
+assert.equal(vm.runInContext('readIndividual().regimes.AG.hold',ctx),12);
+$("strategy").value="wtr";vm.runInContext("chooseStrategy()",ctx);
+vm.runInContext('individualFields.find(f=>f.k==="buy_rates").input.value="0, 25, 50, 100, 200";syncIndividual()',ctx);
+assert.equal(vm.runInContext('readIndividual().buy_rates[1]',ctx),.25);
+vm.runInContext('individualFields.find(f=>f.k==="buy_rates").input.value="x";try{syncIndividual()}catch{}',ctx);
+assert.throws(()=>vm.runInContext('readIndividual()',ctx),/숫자/);
+console.log("PASS: editable IBS/dongpa/WTR, named server preset serialization and reload, invalid input rejected");
 console.log("PASS: native credential attributes/store/restore/opt-out; zero first-tier validation, virtual flag & exact parameters, chart legend, no-trade warning");
