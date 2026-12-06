@@ -9,11 +9,23 @@ async function api(path,body){const r=await fetch(base+path,{method:body===undef
 
 let activeJobId=null;
 const pcOnly=el("input");pcOnly.type="checkbox";
-const pcLabel=el("label");pcLabel.append(pcOnly,document.createTextNode(" PC 전용"));
+const pcLabel=el("label",undefined,"ql-pc-only");pcLabel.append(pcOnly,document.createTextNode("PC 전용"));pcLabel.title="선택하면 오라클에서 실행하지 않고 PC 워커를 기다립니다.";
 const cancelJob=el("button","작업 취소");cancelJob.type="button";cancelJob.disabled=true;
 const recentJobs=el("button","연구 작업 목록");recentJobs.type="button";
 const jobBox=el("div");jobBox.hidden=true;
-const jobTools=el("div");jobTools.append(pcLabel,cancelJob,recentJobs,jobBox);$("run").insertAdjacentElement("afterend",jobTools);
+const workerBadge=el("div","PC 워커: 로그인 후 확인","ql-worker-status");workerBadge.setAttribute("role","status");
+const jobTools=el("div",undefined,"ql-worker-controls");jobTools.append(pcLabel,workerBadge,cancelJob,recentJobs,jobBox);$("run").insertAdjacentElement("afterend",jobTools);
+let workerChecking=false;
+async function refreshWorkerStatus(){
+ if(preview||!token||!catalog){workerBadge.textContent="PC 워커: 로그인 후 확인";workerBadge.dataset.state="unknown";return;}
+ if(workerChecking)return;workerChecking=true;const currentToken=token,currentBase=base;
+ try{const w=await api("/v1/workers");if(token!==currentToken||base!==currentBase)return;
+ const ready=w.workers.some(x=>x.online&&x.compatible),mismatch=w.workers.some(x=>x.online&&!x.compatible);
+ workerBadge.textContent=ready?"PC 워커: ON · 연결됨":mismatch?"PC 워커: 버전 불일치":!w.enabled?"PC 워커: 서버 미설정":"PC 워커: OFF · 연결 없음";
+ workerBadge.dataset.state=ready?"on":mismatch?"mismatch":"off";
+ }catch{if(token===currentToken&&base===currentBase){workerBadge.textContent="PC 워커: 상태 확인 불가";workerBadge.dataset.state="unknown";}}finally{workerChecking=false;}
+}
+setInterval(refreshWorkerStatus,5000);
 const states={queued:"대기",running:"실행 중",succeeded:"완료",failed:"실패",cancelled:"취소",timed_out:"시간 초과"};
 const phases={preparing:"데이터 준비",calculating:"계산",uploading:"결과 저장"};
 cancelJob.onclick=async()=>{if(!activeJobId)return;try{await api("/v1/jobs/"+activeJobId+"/cancel",{});status("취소 요청 · 워커 종료 확인 중");}catch(e){status(e.message);}};
@@ -29,7 +41,7 @@ async function runQueued(body){
 }
 
 function strategyChoices(){return catalog.strategies.map(s=>({id:s.id,label:s.saved?"내 프리셋 · "+s.label:s.label}));}
-function showCatalog(c){catalog=c;$("strategy").disabled=false;setRunDisabled(preview);select("strategy",strategyChoices());$("preset-panel").hidden=preview;for(const id of ["symbol","signal"])select(id,c.symbols.map(s=>({id:s,label:s})));select("indicator",c.indicators);$("end").value=c.latest||"";$("start").value="2015-01-02";chooseStrategy();}
+function showCatalog(c){catalog=c;refreshWorkerStatus();$("strategy").disabled=false;setRunDisabled(preview);select("strategy",strategyChoices());$("preset-panel").hidden=preview;for(const id of ["symbol","signal"])select(id,c.symbols.map(s=>({id:s,label:s})));select("indicator",c.indicators);$("end").value=c.latest||"";$("start").value="2015-01-02";chooseStrategy();}
 function chooseStrategy(){const s=catalog?.strategies.find(x=>x.id===$("strategy").value);if(!s)return;const p=s.params;$("symbol").value=p.symbol;$("signal").value=p.signal_symbol;$("cash").value=s.cash;$("switch-editor").hidden=!s.switch;$("individual-editor").hidden=!!s.switch;$("regime").hidden=!s.switch;$("params").value=JSON.stringify(s.switch?Object.fromEntries(Object.entries(p).filter(([k])=>!FORM_FIELDS.has(k))):p,null,2);$("advanced-note").textContent=s.switch?"티어·레짐·종목 설정은 오른쪽 직접 입력 화면에서 수정하세요. 이곳은 수수료·재투자·추가 주문 등 고급 설정(소수 비율)입니다.":"오른쪽 입력과 동기화되는 고급 JSON입니다. 비율은 소수 형식입니다.";if(s.switch){$("editor-preset").textContent=s.id==="free_switch"?"새 연구 템플릿 · 1T에서 자유롭게 구성하세요 (0% 매수·매도율은 입력 예시)":s.label+" 기반 · 자유롭게 수정하세요";loadRegime(p);loadTierEditor(p);}else loadIndividual(s,p);$("preset-name").value="";presetStatus(s.saved?"저장된 프리셋을 불러왔습니다. 수정 후 새 이름으로 저장할 수 있습니다.":"");updateOptions();}
 // Direct percentage editor. Decimal shifts use strings, not binary rounding.
 const REGIME_NAMES=["바닥","중간","천장"];

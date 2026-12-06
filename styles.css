@@ -32,3 +32,10 @@ html[data-view=tracking] aside #runform,html[data-view=tracking] aside .aside-ti
 @media(max-width:400px){header nav{gap:0}header .brand small{display:none}.tracking-inputs{grid-template-columns:1fr}}
 
 button.secondary.danger{color:#a12c38;border-color:#e3c6ca}button.secondary.danger:not(:disabled):hover{background:#fff1f2}
+
+/* Hybrid worker controls: keep the checkbox and its label on one line. */
+.ql-worker-controls{display:grid;gap:8px;margin-top:10px}
+.ql-worker-controls .ql-pc-only{display:flex;align-items:center;gap:7px;margin:0;line-height:1.4;cursor:pointer}
+.ql-worker-controls .ql-pc-only input[type=checkbox]{appearance:auto;width:16px!important;height:16px;min-width:16px;flex:0 0 16px;margin:0;padding:0;accent-color:var(--navy)}
+.ql-worker-status{font-size:12px;font-weight:700;color:var(--muted);line-height:1.4;padding:4px 0}
+.ql-worker-status[data-state=on]{color:#197448}.ql-worker-status[data-state=off]{color:#66768a}.ql-worker-status[data-state=mismatch]{color:#b7791f}
