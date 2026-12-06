@@ -27,7 +27,7 @@ class PasswordCredential{constructor(v){Object.assign(this,v,{type:"password"});
 const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){},confirm:()=>true},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.includes("/v1/tracking")){
 const endpoint=url.split("/v1/tracking")[1];let data;
 if(endpoint===""&&init.method==="GET")data={tracks:trackStore.slice()};
-else if(endpoint===""){const q=JSON.parse(init.body),p=catalog.strategies.find(x=>x.id===q.preset_id);const t={id:"track_test",preset_id:p.id,label:p.label,symbol:p.params.symbol,signal_symbol:p.params.signal_symbol,start:q.start,source:q.source,cash:p.cash,enabled:true,status:"ok",last_session:"2026-12-04",latest_snapshot:{session:"2026-12-04",data_version:35,equity:"11000",cash:"100",holdings:{SOXL:30},total_return:.1,daily_return:.01,mdd:-.02,buys_today:1,sells_today:0}};
+else if(endpoint===""){const q=JSON.parse(init.body),p=catalog.strategies.find(x=>x.id===q.preset_id);const t={id:"track_test",preset_id:p.id,label:p.label,symbol:p.params.symbol,signal_symbol:p.params.signal_symbol,start:q.start,source:q.source,cash:p.cash,enabled:true,status:"ok",last_session:"2026-12-04",latest_snapshot:{session:"2026-12-04",data_version:35,cagr:0.3742,sessions:250,equity:"11000",cash:"100",holdings:{SOXL:30},total_return:.1,daily_return:.01,mdd:-.02,buys_today:1,sells_today:0}};
 trackStore.push(t);data=t;}
 else if(endpoint.endsWith("/history"))data={track:trackStore[0],history:[trackStore[0].latest_snapshot]};
 else if(endpoint.endsWith("/report"))data=ctx.mockResult;
@@ -95,7 +95,17 @@ assert.equal($("tracking-cash").value,"$10,000.00");
 await $("tracking-form").onsubmit({preventDefault(){}});
 assert.equal(trackStore.length,1);assert.match($("tracking-status").textContent,/추적 등록 완료/);
 const actions=()=>$("tracking-list").children[0].children.at(-1).children;
+const metric=(label)=>$("tracking-list").children[0].children.find(x=>x.className==="tracking-grid").children.find(x=>x.children[0].textContent===label)?.children[1].textContent;
+assert.equal(metric("CAGR (연복리)"),"+37.42%");
+assert.equal(metric("MDD (최대 낙폭)"),"-2.00%");
+trackStore[0].latest_snapshot.cagr=null;trackStore[0].latest_snapshot.sessions=1;
+await $("tracking-reload").onclick();assert.equal(metric("CAGR (연복리)"),"—");
+trackStore[0].latest_snapshot.cagr=.3742;trackStore[0].latest_snapshot.sessions=250;
+await $("tracking-reload").onclick();assert.equal(metric("CAGR (연복리)"),"+37.42%");
 await actions()[1].onclick();assert.equal($("tracking-history-panel").hidden,false);
+const ht=$("tracking-history").children;
+assert.equal(ht[0].children[0].children[4].textContent,"CAGR");
+assert.equal(ht[1].children[0].children[4].textContent,"+37.42%");
 await actions()[2].onclick();assert.match($("tracking-status").textContent,/갱신 확인/);
 await actions()[3].onclick();assert.equal(trackStore[0].enabled,false);assert.equal(actions()[2].disabled,true);
 await actions()[3].onclick();assert.equal(trackStore[0].enabled,true);
