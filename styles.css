@@ -30,3 +30,5 @@ html[data-view=tracking] aside #runform,html[data-view=tracking] aside .aside-ti
 #tracking-history-panel{margin-top:20px}
 @media(max-width:800px){.tracking-inputs,.tracking-grid{grid-template-columns:repeat(2,minmax(0,1fr))}nav .nav-tab{padding:6px;font-size:11px}}
 @media(max-width:400px){header nav{gap:0}header .brand small{display:none}.tracking-inputs{grid-template-columns:1fr}}
+
+button.secondary.danger{color:#a12c38;border-color:#e3c6ca}button.secondary.danger:not(:disabled):hover{background:#fff1f2}
