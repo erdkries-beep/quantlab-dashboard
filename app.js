@@ -5,12 +5,12 @@ const pct=v=>v==null?"—":(v>0?"+":"")+fmt(v*100)+"%", usd=v=>v==null?"—":"$"
 let token="",base="",catalog=null,active=null,full=null,pins=[],options=null,preview=!!window.__QL_PREVIEW__,optionSeq=0;
 const status=t=>{$("status").textContent=t;$("editor-status").textContent=t;};
 function select(id,items,value){const s=$(id);s.replaceChildren(...items.map(o=>{let e=el("option",o.label);e.value=o.id;e.disabled=o.enabled===false;return e;}));if(value&&items.some(o=>o.id===value))s.value=value;}
-async function api(path,body){const r=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Authorization":"Bearer "+token,...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",referrerPolicy:"no-referrer",redirect:"error",credentials:"omit"});if(r.status===404||r.status===410)throw Error("API 주소가 올바르지 않습니다. /quantlab-api까지 입력하세요.");let data;try{data=await r.json();}catch{throw Error("API 응답을 확인하세요.");}if(!r.ok)throw Error(typeof data.detail==="string"?data.detail:"요청을 확인하세요.");return data;}
+async function api(path,body){const r=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Authorization":"Bearer "+token,...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",referrerPolicy:"no-referrer",redirect:"error",credentials:"omit"});if(r.status===404||r.status===410)throw Error("API 주소가 올바르지 않습니다. /quantlab-api까지 입력하세요.");let data;try{data=await r.json();}catch{throw Error("API 응답을 확인하세요.");}if(!r.ok){const e=Error(typeof data.detail==="string"?data.detail:"요청을 확인하세요.");e.httpStatus=r.status;throw e;}return data;}
 function showCatalog(c){catalog=c;$("strategy").disabled=false;setRunDisabled(preview);select("strategy",c.strategies);for(const id of ["symbol","signal"])select(id,c.symbols.map(s=>({id:s,label:s})));select("indicator",c.indicators);$("end").value=c.latest||"";$("start").value="2015-01-02";chooseStrategy();}
 function chooseStrategy(){const s=catalog?.strategies.find(x=>x.id===$("strategy").value);if(!s)return;const p=s.params;$("symbol").value=p.symbol;$("signal").value=p.signal_symbol;$("cash").value=s.cash;$("switch-editor").hidden=!s.switch;$("regime").hidden=!s.switch;$("params").value=JSON.stringify(s.switch?Object.fromEntries(Object.entries(p).filter(([k])=>!FORM_FIELDS.has(k))):p,null,2);$("advanced-note").textContent=s.switch?"티어·레짐·종목 설정은 오른쪽 직접 입력 화면에서 수정하세요. 이곳은 수수료·재투자·추가 주문 등 고급 설정(소수 비율)입니다.":"원본 프리셋은 변경되지 않습니다. 비율은 소수 형식입니다.";if(s.switch){$("editor-preset").textContent=s.label+" 기반 · 자유롭게 수정하세요";loadRegime(p);loadTierEditor(p);}updateOptions();}
 // Direct percentage editor. Decimal shifts use strings, not binary rounding.
 const REGIME_NAMES=["바닥","중간","천장"];
-const FORM_FIELDS=new Set(["symbol","signal_symbol","indicator","lookback","lower","upper","regimes","center_base","center_monthly_factor","center_anchor"]);
+const FORM_FIELDS=new Set(["symbol","signal_symbol","indicator","lookback","lower","upper","regimes","center_base","center_monthly_factor","center_anchor","virtual_first"]);
 let tierDrafts={},runBusy=false,runBlocked=true;
 function setRunDisabled(blocked){runBlocked=!!blocked;$("run").disabled=runBlocked||runBusy;$("editor-run").disabled=runBlocked||runBusy;}
 function decimalShift(value,places=0){
@@ -38,7 +38,7 @@ function tierTotals(name){
   try{for(const row of d.rows.slice(0,d.count)){const v=Number(decimalShift(row.share));if(!Number.isFinite(v)||v<0)throw Error();total+=v;}}
   catch{target.textContent="배분 합계: 입력 확인";target.dataset.over="invalid";return;}
   target.textContent="배분 합계 "+fmt(total,Math.abs(total-Math.round(total))<1e-9?0:2)+"%"+(total>100.000000001?" · 가용현금 한도 적용":"");
-  target.dataset.over=total>100.000000001?"yes":"no";
+  target.dataset.over=total>100.000000001?"yes":"no";updateTierWarning();
 }
 function drawTierCard(name){
   const d=tierDrafts[name],card=$("tier-card-"+d.index);card.replaceChildren();
@@ -56,7 +56,17 @@ function drawTierCard(name){
 function loadTierEditor(p){
   tierDrafts={};const host=$("tier-cards");host.replaceChildren();
   REGIME_NAMES.forEach((name,index)=>{const r=p.regimes[name];tierDrafts[name]={index,count:r.tiers.length,flags:{fixed_quantity:!!r.fixed_quantity,no_buy_on_sale:!!r.no_buy_on_sale,buy_on_moc:r.buy_on_moc!==false},rows:r.tiers.map(t=>({share:toPercent(t.share),buy:toPercent(t.buy),sell:toPercent(t.sell),hold:String(t.hold),original:{...t}}))};const card=el("section",undefined,"tier-card");card.id="tier-card-"+index;host.append(card);drawTierCard(name);});
+  $("virtual-first").checked=!!p.virtual_first;updateTierWarning();
   $("experiment-name").value="";
+}
+function tierBlockers(regimes,virtual){
+  return REGIME_NAMES.filter(name=>{const ts=regimes[name]?.tiers||[];return ts.length>1&&Number(ts[0].share)===0&&!virtual&&ts.slice(1).some(t=>Number(t.share)>0);});
+}
+function updateTierWarning(){
+  const regimes=Object.fromEntries(REGIME_NAMES.map(n=>[n,{tiers:(tierDrafts[n]?.rows||[]).slice(0,tierDrafts[n]?.count).map(t=>({share:t.share===""||t.share==null?NaN:Number(String(t.share).replace(/%$/,""))}))}]));
+  const blocked=tierBlockers(regimes,$("virtual-first").checked),w=$("tier-warning");
+  w.textContent=blocked.length?blocked.join("·")+"의 1티어가 0%이고 가상 진입이 꺼져 있습니다. 1티어 0주 가상 매수를 켜거나 배분을 수정해야 다음 티어에 진입합니다.":$("virtual-first").checked?"0% 1티어는 가상 0주로 진입하고, 이후 티어는 실제 수량으로 계산합니다.":"";
+  w.dataset.state=blocked.length?"warning":"normal";
 }
 function collectTiers(){const out={};for(const name of REGIME_NAMES){const d=tierDrafts[name];out[name]={tiers:d.rows.slice(0,d.count).map((r,i)=>{const label=name+" "+(i+1)+"티어 ";return {share:ratioField(r.share,r.original.share,"share",label+"배분"),buy:ratioField(r.buy,r.original.buy,"buy",label+"매수율"),sell:ratioField(r.sell,r.original.sell,"sell",label+"매도율"),hold:readInt(r.hold,1,10000,label+"보유일")};}),...d.flags};}return out;}
 function indicatorOption(){return catalog?.indicators.find(x=>x.id===$("indicator").value);}
@@ -86,6 +96,8 @@ function switchParams(s){
   const a=JSON.parse($("params").value);if(!a||typeof a!=="object"||Array.isArray(a))throw Error("고급 설정은 JSON 객체여야 합니다.");
   if(Object.keys(a).some(k=>FORM_FIELDS.has(k)))throw Error("티어, 종목, 레짐 값은 직접 입력 화면에서 수정하세요.");
   const p={...s.params,...a,regimes:collectTiers(),symbol:$("symbol").value,signal_symbol:$("signal").value};
+  p.virtual_first=$("virtual-first").checked;
+  const blocked=tierBlockers(p.regimes,p.virtual_first);if(blocked.length)throw Error(blocked.join("·")+" 1티어 0%: 가상 0주 매수를 켜거나 배분을 수정하세요.");
   const i=indicatorOption(),r={indicator:i.id,lookback:readInt($("lookback").value,1,1000,"지표 기간"),...thresholdValues(),signal_symbol:p.signal_symbol};
   // Keep the original config valid before applying separate indicator overrides.
   if(i.id==="center"){const base=decimalShift($("center-base").value),factor=decimalShift($("center-factor").value),anchor=$("center-anchor").value;if(Number(base)<=0||Number(factor)<=0||!anchor)throw Error("중심주가 기준 가격, 월 배수, 기준일을 입력하세요.");p.center_base=base;p.center_monthly_factor=factor;p.center_anchor=anchor;}
@@ -96,8 +108,48 @@ async function updateOptions(){if(!catalog)return;const seq=++optionSeq;setRunDi
 function readEndpoint(value){let raw=value.trim();const copied=raw.match(/(?:API\s*주소|HTTPS\s*API\s*주소)\s*:\s*(https:\/\/[^\s]+)/i);if(copied)raw=copied[1];const url=new URL(raw);if(url.username||url.password||url.search||url.hash||!["/","/quantlab-api","/quantlab-api/"].includes(url.pathname)||url.protocol!=="https:")throw Error("HTTPS API 주소를 /quantlab-api까지 정확히 입력하세요.");return url.origin+url.pathname.replace(/\/+$/,"");}
 function readToken(value){let raw=value.trim();const copied=raw.match(/접근\s*토큰\s*:\s*(\S+)/);if(copied)raw=copied[1];raw=raw.replace(/^Bearer\s+/i,"").trim();if(!raw||raw.length<32||/\s/.test(raw))throw Error("접속 정보의 접근 토큰 값만 복사해 붙여 넣으세요.");return raw;}
 function loginStatus(message,state){const box=$("login-status");box.textContent=message;box.dataset.state=state;}
-$("login").onclick=async()=>{const button=$("login");if(button.disabled)return;button.disabled=true;loginStatus("서버 연결 확인 중…","pending");try{try{base=readEndpoint($("endpoint").value);}catch{throw Error("HTTPS API 주소를 /quantlab-api까지 입력하세요.");}token=readToken($("token").value);let c;try{c=await api("/v1/catalog");}catch(e){if(e instanceof TypeError)throw Error("서버에 연결할 수 없습니다. API 주소 또는 네트워크를 확인하세요.");if(e.message==="인증이 필요합니다.")throw Error("토큰 인증 실패: 접속 정보 파일의 접근 토큰을 다시 확인하세요.");throw e;}if(!Array.isArray(c.strategies)||!Array.isArray(c.symbols)||!Array.isArray(c.indicators))throw Error("API 주소의 응답이 올바르지 않습니다. /quantlab-api까지 확인하세요.");preview=false;showCatalog(c);$("token").value="";$("connection").textContent="연결 · DB v"+c.data_version;loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);}catch(e){token="";catalog=null;$("strategy").disabled=true;setRunDisabled(true);loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connect").open=true;}finally{button.disabled=false;}};
-$("token").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("login").click();}});
+const REMEMBER_PREF="quantlab.browser-credential-preference.v1";
+function readRemember(){try{return localStorage.getItem(REMEMBER_PREF)!=="off";}catch{return true;}}
+function writeRemember(){try{localStorage.setItem(REMEMBER_PREF,$("remember").checked?"on":"off");}catch{}}
+function credentialAvailable(){return !!(window.PasswordCredential&&navigator.credentials);}
+async function login(credential=null){
+  const button=$("login");if(button.disabled||runBusy)return;button.disabled=true;$("disconnect").disabled=true;
+  loginStatus("서버 연결 확인 중…","pending");
+  try{
+    try{base=readEndpoint(credential?.id??$("endpoint").value);}catch{throw Error("HTTPS API 주소를 /quantlab-api까지 입력하세요.");}
+    token=readToken(credential?.password??$("token").value);let c;
+    try{c=await api("/v1/catalog");}catch(e){if(e instanceof TypeError)throw Error("서버에 연결할 수 없습니다. API 주소 또는 네트워크를 확인하세요.");if(e.httpStatus===401||e.message==="인증이 필요합니다.")throw Error("토큰 인증 실패: 저장된 비밀번호를 확인하고 다시 입력하세요.");throw e;}
+    if(!Array.isArray(c.strategies)||!Array.isArray(c.symbols)||!Array.isArray(c.indicators))throw Error("API 주소의 응답이 올바르지 않습니다. /quantlab-api까지 확인하세요.");
+    preview=false;showCatalog(c);$("endpoint").value=base;$("token").value="";$("connection").textContent="연결 · DB v"+c.data_version;loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);
+    if(!credential&&$("remember").checked&&credentialAvailable()){
+      // The browser password manager, never application storage, keeps the secret.
+      try{await navigator.credentials.store(new PasswordCredential({id:base,password:token,name:"Quant Lab"}));}catch{}
+    }
+  }catch(e){
+    token="";catalog=null;$("strategy").disabled=true;setRunDisabled(true);
+    loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connect").open=true;
+    if(credential){$("token").value="";try{await navigator.credentials.preventSilentAccess();}catch{}}
+  }finally{button.disabled=false;$("disconnect").disabled=false;}
+}
+$("connect-form").onsubmit=e=>{e.preventDefault();writeRemember();void login();};
+$("remember").checked=readRemember();
+$("remember").onchange=()=>{writeRemember();if(!$("remember").checked&&navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});};
+$("disconnect").onclick=()=>{
+  if(runBusy)return;$("remember").checked=false;writeRemember();token="";base="";catalog=null;options=null;optionSeq++;active=null;full=null;pins=[];
+  $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
+  $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("pin").disabled=true;$("print").disabled=true;
+  $("connection").textContent="미연결";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
+  if(navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});
+};
+async function restoreBrowserCredential(){
+  if(!$("remember").checked||!credentialAvailable())return;
+  try{
+    const credential=await navigator.credentials.get({password:true,mediation:"silent"});
+    // Do not overwrite a manual login or send a restored password to an edited endpoint.
+    if(credential?.type==="password"&&$("remember").checked&&!token&&!$("login").disabled&&(!$("endpoint").value||$("endpoint").value===credential.id)&&(!$("token").value||$("token").value===credential.password)){$("endpoint").value=credential.id;await login(credential);}
+  }catch{}
+}
+$("virtual-first").onchange=updateTierWarning;
 $("strategy").onchange=chooseStrategy;for(const id of ["symbol","signal","period"])$(id).onchange=updateOptions;
 $("indicator").onchange=()=>{const i=indicatorOption();if(!i)return;if(i.default_lookback!=null)$("lookback").value=i.default_lookback;if(i.default_lower!=null)$("lower").value=displayThreshold(i.default_lower,i);else $("lower").value="";if(i.default_upper!=null)$("upper").value=displayThreshold(i.default_upper,i);else $("upper").value="";updateRegimeRule();};
 for(const id of ["lower","upper"])$(id).addEventListener("input",updateRegimeRule);
@@ -109,7 +161,14 @@ function table(id,heads,records){const target=$(id),thead=el("thead"),tr=el("tr"
 const cardGroups=[["대표 지표",["total_return","기간 수익률",pct,"시간가중 누적 수익률"],["cagr","연 수익률 (CAGR)",pct,"기하 연복리"],["calmar","칼마 비율",fmt,"CAGR / 최대 낙폭"],["sharpe","샤프 비율",fmt,"일 수익률 변동성 기준"],["sortino","소르티노 비율",fmt,"하락 변동성 기준"]],["낙폭과 회복",["mdd","최대 낙폭",pct,"누적 고점 대비"],["realized_mdd","실현 MDD",pct,"실현손익만 · 입출금 없을 때"],["mean_dd","평균 낙폭",pct,"모든 거래일 포함"],["longest_drawdown_sessions","최장 미회복",days,"고점 미달 연속 거래일"],["average_recovery","평균 회복 기간",days,"회복 완료 구간만"]],["수익 빈도와 시장 노출",["monthly_mean","월평균 수익률",pct,"관측 월 산술평균"],["monthly_win","월 승률",pct,"수익 월 / 관측 월"],["day_win","일 승률",pct,"수익 거래일 / 전체"],["underwater_ratio","고점 아래 비율",pct,"고점 미달 거래일"],["holding_ratio","보유일 비율",pct,"종가 보유수량 기준"]],["거래 효율",["profit_factor","실현 수익 팩터",fmt,"이익 합 / 손실 합"],["return_payoff","손익비",fmt,"이익/손실 거래 수익률"],["avg_win_trade","평균 이익 거래",pct,"비용 포함 원가 대비"],["avg_loss_trade","평균 손실 거래",pct,"비용 포함 원가 대비"],["avg_hold","평균 보유 기간",days,"청산 lot · 평균단가 N/A"]]];
 function colorCell(v,scale){const a=el("span",pct(v));if(v!=null){a.className=tone(v);let rgb=v>=0?($("theme").value==="domestic"?"202,67,76":"37,139,91"):($("theme").value==="domestic"?"50,109,169":"202,67,76");a.dataset.bg="rgba("+rgb+","+(.10+.60*Math.min(Math.abs(v)/scale,1))+")";if(Math.abs(v)/scale>.75)a.style.color="#152436";}return a;}
 function heat(){const {months,years,month_stats:m}=active;const map=new Map(months.map(x=>[x.period,x]));const rows=years.map(y=>[y.period+(y.partial?"*":""),...Array.from({length:12},(_,i)=>{const v=map.get(y.period+"-"+String(i+1).padStart(2,"0"));const s=colorCell(v?.return,.3);if(v?.partial){s.textContent+="*";s.title="부분 월";}return s;}),colorCell(y.return,1),colorCell(y.mdd,.5)]);rows.push(["월평균",...Array.from({length:12},(_,i)=>{const ms=months.filter(x=>Number(x.period.slice(5))===i+1);return colorCell(ms.length?ms.reduce((a,x)=>a+x.return,0)/ms.length:null,.3);}),"—","—"]);table("heatmap",["연도",...Array.from({length:12},(_,i)=>(i+1)+"월"),"Year","MDD"],rows);document.querySelectorAll("span[data-bg]").forEach(s=>s.parentElement.style.setProperty("--cell",s.dataset.bg));$("monthstats").textContent="월 승률 "+pct(m.win_rate)+" ("+m.wins+"/"+m.count+") · 월평균 "+pct(m.mean)+" · 이익 월 "+pct(m.mean_win)+" · 손실 월 "+pct(m.mean_loss)+" · 최고 "+(m.best?.period||"—")+" "+pct(m.best?.return)+" · 최저 "+(m.worst?.period||"—")+" "+pct(m.worst?.return);}
-function render(r){active=r;$("report").hidden=false;$("empty").hidden=true;$("pin").disabled=false;$("print").disabled=false;const m=r.metrics,c=r.config;$("final").textContent=usd(m.final_equity);$("scope").textContent="시작 "+usd(m.initial_equity)+" · "+m.sessions.toLocaleString()+" 거래일";$("runname").textContent=r.label||full?.label||c.spec.strategy;$("runmeta").textContent=c.spec.symbols.join(", ")+" · "+r.range.start+" ~ "+r.range.end+" · "+c.dataset_id+" · "+(r.range.filtered?"기간 조회":"신규 실행");$("subtitle").textContent=(r.range.fictional?"가상 거래일 D"+r.range.scenario_start_day+" ~ D"+r.range.scenario_end_day:r.range.start+" ~ "+r.range.end)+" · "+c.spec.strategy_version+" · 데이터 "+c.data_version;
+function render(r){active=r;$("report").hidden=false;$("empty").hidden=true;$("pin").disabled=false;$("print").disabled=false;const m=r.metrics,c=r.config;
+const warning=$("no-trade-warning");warning.hidden=m.filled_orders!==0;warning.textContent="";
+if(m.filled_orders===0){
+  const p=c.spec.params||{},blocked=p.regimes?tierBlockers(p.regimes,p.virtual_first):[];
+  warning.textContent=m.holding_sessions===0?"실제 체결 0건 · 보유일 0일. "+(blocked.length?blocked.join("·")+"의 1티어 0% / 가상 진입 꺼짐: 가상 0주 매수를 켜거나 배분을 수정하세요.":"매수 조건·티어 배분·준비기간을 확인하세요.")+" 회색 곡선은 기준 종목입니다.":"조회 기간 내 신규 체결 0건 · 기존 보유 자산의 가격 변화는 성과에 포함됩니다.";
+}
+$("benchmark-legend").textContent=c.spec.benchmark?"기준 종목 ("+c.spec.benchmark+")":"기준 종목";$("benchmark-legend").hidden=!c.spec.benchmark;
+$("final").textContent=usd(m.final_equity);$("scope").textContent="시작 "+usd(m.initial_equity)+" · "+m.sessions.toLocaleString()+" 거래일";$("runname").textContent=r.label||full?.label||c.spec.strategy;$("runmeta").textContent=c.spec.symbols.join(", ")+" · "+r.range.start+" ~ "+r.range.end+" · "+c.dataset_id+" · "+(r.range.filtered?"기간 조회":"신규 실행");$("subtitle").textContent=(r.range.fictional?"가상 거래일 D"+r.range.scenario_start_day+" ~ D"+r.range.scenario_end_day:r.range.start+" ~ "+r.range.end)+" · "+c.spec.strategy_version+" · 데이터 "+c.data_version;
 for(const [id,val] of [["viewstart",r.range.start],["viewend",r.range.end]]){const i=$(id);i.min=r.range.original_start;i.max=r.range.original_end;i.value=val;i.disabled=preview||r.range.fictional;}$("filter").disabled=preview||r.range.fictional;$("reset").disabled=preview;
 $("cards").replaceChildren(...cardGroups.map(([name,...specs])=>{let group=el("div",undefined,"cardgroup"),g=el("div",undefined,"metric-grid");group.append(el("h3",name));for(const [key,label,f,desc] of specs){const card=el("article",undefined,"metric");card.append(el("small",label),el("strong",f(m[key]),f===pct&&["total_return","cagr","mdd","realized_mdd","mean_dd","monthly_mean","avg_win_trade","avg_loss_trade"].includes(key)?tone(m[key]):""),el("p",desc));g.append(card);}group.append(g);return group;}));
 heat();const y=r.year_stats;$("yearstats").textContent="완결 연도 "+y.count+" · 수익 연도 "+y.wins+" · 최고 "+(y.best?.period||"—")+" "+pct(y.best?.return)+" · 최저 "+(y.worst?.period||"—")+" "+pct(y.worst?.return)+" · 평균 연내 MDD "+pct(y.mean_mdd);table("years",["연도","연 수익률","연내 MDD","누적 MDD","평균 DD","Sharpe","Sortino","일 승률","수익 월","기말 자산"],r.years.map(y=>[y.period+(y.partial?"*":""),el("span",pct(y.return),tone(y.return)),el("span",pct(y.mdd),"loss"),pct(y.global_mdd),pct(y.mean_dd),fmt(y.sharpe),fmt(y.sortino),pct(y.day_win),y.winning_months+"/"+y.observed_months,usd(y.final_equity)]));
@@ -132,3 +191,6 @@ $("filter").onclick=async()=>{try{let q=new URLSearchParams({start:$("viewstart"
 function csv(name,data){if(!data.length)return;const keys=Object.keys(data[0]),esc=x=>{let s=x==null?"":String(x);if(/^[=+@]/.test(s)||s.startsWith("-")&&!Number.isFinite(Number(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};let b=new Blob(["\uFEFF"+[keys.join(","),...data.map(r=>keys.map(k=>esc(r[k])).join(","))].join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(b),a=el("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $("monthcsv").onclick=()=>csv("quantlab-months.csv",active.months);$("yearcsv").onclick=()=>csv("quantlab-years.csv",active.years);$("tradecsv").onclick=()=>csv("quantlab-executions.csv",active.trades);
 if(preview){const p=window.__QL_PREVIEW__;$("connection").textContent="비공개 오프라인 미리보기";showCatalog(p.catalog);$("connect").open=false;for(const e of document.querySelectorAll("aside input,aside select,aside textarea,aside button,#switch-editor input,#switch-editor select,#switch-editor button"))e.disabled=true;full=p.result;render(full);$("subtitle").textContent+=" · 실제 DB 실행 결과 (오프라인, 신규 실행은 API 필요)";setRunDisabled(true);}
+
+
+if(!preview)void restoreBrowserCredential();
