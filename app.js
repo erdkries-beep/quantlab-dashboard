@@ -323,16 +323,16 @@ function renderTracks(){
     card.append(el("p",(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—")+(s?" · DB v"+s.data_version:"")));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
     const g=el("div",undefined,"tracking-grid");
-    for(const [label,value,color] of [["현재 자산",usd(s?.equity),""],["누적 수익률",pct(s?.total_return),tone(s?.total_return)],["당일 수익률",pct(s?.daily_return),tone(s?.daily_return)],["최대 낙폭",pct(s?.mdd),tone(s?.mdd)]]){
+    for(const [label,value,color] of [["현재 자산",usd(s?.equity),""],["누적 수익률",pct(s?.total_return),tone(s?.total_return)],["CAGR (연복리)",pct(s?.cagr),tone(s?.cagr)],["MDD (최대 낙폭)",pct(s?.mdd),tone(s?.mdd)],["당일 수익률",pct(s?.daily_return),tone(s?.daily_return)]]){
       const metric=el("div",undefined,"metric");metric.append(el("small",label),el("strong",value,color));g.append(metric);
     }
-    card.append(g,el("p","가상 보유 "+holdingText(s?.holdings)+" · 예수금 "+usd(s?.cash)+" · 당일 매수 "+(s?.buys_today??"—")+" / 매도 "+(s?.sells_today??"—"),"hint"));
+    card.append(g,el("p",s?.sessions===1?"CAGR은 2거래일 이상부터 계산됩니다.":"CAGR은 추적 시작일부터의 연복리 수익률입니다. 짧은 기간에는 크게 변동할 수 있습니다.","hint"),el("p","가상 보유 "+holdingText(s?.holdings)+" · 예수금 "+usd(s?.cash)+" · 당일 매수 "+(s?.buys_today??"—")+" / 매도 "+(s?.sells_today??"—"),"hint"));
     const actions=el("div",undefined,"tracking-actions");
     function action(label,fn,disabled=false){const b=el("button",label,"secondary");b.type="button";b.disabled=trackingBusy||disabled;b.onclick=()=>trackingTask(fn);actions.append(b);}
     action("성과 보기",async()=>{const r=await api("/v1/tracking/"+t.id+"/report");full={...r,tracking_id:t.id,label:t.label+" · 데일리 추적"};setView("research");render(full);},!s);
     action("일별 기록",async()=>{
       const r=await api("/v1/tracking/"+t.id+"/history");$("tracking-history-name").textContent=t.label+" · 일별 기록";
-      table("tracking-history",["거래일","자산","당일 수익률","누적 수익률","MDD","보유","예수금"],r.history.map(x=>[x.session,usd(x.equity),pct(x.daily_return),pct(x.total_return),pct(x.mdd),holdingText(x.holdings),usd(x.cash)]));$("tracking-history-panel").hidden=false;
+      table("tracking-history",["거래일","자산","당일 수익률","누적 수익률","CAGR","MDD","보유","예수금"],r.history.map(x=>[x.session,usd(x.equity),pct(x.daily_return),pct(x.total_return),pct(x.cagr),pct(x.mdd),holdingText(x.holdings),usd(x.cash)]));$("tracking-history-panel").hidden=false;
     },!s);
     action("지금 갱신",async()=>{const r=await api("/v1/tracking/"+t.id+"/refresh",{});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.status==="error"?r.error:"갱신 확인 · "+r.last_session,r.status==="error"?"error":"normal");},!t.enabled);
     action(t.enabled?"일시중지":"재개",async()=>{const r=await api("/v1/tracking/"+t.id+"/state",{enabled:!t.enabled});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.enabled?"자동 추적을 재개했습니다.":"자동 추적을 일시중지했습니다.");});
