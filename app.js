@@ -13,7 +13,7 @@ function chooseStrategy(){const s=catalog?.strategies.find(x=>x.id===$("strategy
 const REGIME_NAMES=["바닥","중간","천장"];
 const FORM_FIELDS=new Set(["symbol","signal_symbol","indicator","lookback","lower","upper","regimes","center_base","center_monthly_factor","center_anchor","virtual_first"]);
 let tierDrafts={},runBusy=false,runBlocked=true,saveBusy=false,individualFields=[],individualOriginal=null;
-function setRunDisabled(blocked){runBlocked=!!blocked;$("run").disabled=runBlocked||runBusy;$("editor-run").disabled=runBlocked||runBusy||saveBusy;$("run").disabled=runBlocked||runBusy||saveBusy;$("individual-run").disabled=runBlocked||runBusy||saveBusy;$("save-preset").disabled=preview||!token||!catalog||saveBusy||runBusy;}
+function setRunDisabled(blocked){runBlocked=!!blocked;$("run").disabled=runBlocked||runBusy;$("editor-run").disabled=runBlocked||runBusy||saveBusy;$("run").disabled=runBlocked||runBusy||saveBusy;$("individual-run").disabled=runBlocked||runBusy||saveBusy;$("save-preset").disabled=preview||!token||!catalog||saveBusy||runBusy||trackingBusy;$("delete-preset").disabled=preview||!token||!currentStrategy()?.saved||saveBusy||runBusy||trackingBusy;}
 function decimalShift(value,places=0){
   let s=String(value??"").trim().replace(/%$/,"").trim(),m=s.match(/^([+-]?)(\d*)(?:\.(\d*))?$/);
   if(!m||!(m[2]+(m[3]||""))||s.length>80)throw Error("숫자를 입력하세요.");
@@ -156,6 +156,17 @@ function strategyBody(s){
   if(s.switch){const {p,r}=switchParams(s);return {strategy:s.id,cash:$("cash").value,params:p,regime:r};}
   return {strategy:s.id,cash:$("cash").value,params:readIndividual()};
 }
+async function deletePreset(){
+  const s=currentStrategy();if(!s?.saved||preview||!token||saveBusy||runBusy||trackingBusy)return;
+  if(!window.confirm('"'+s.label+'" 개인 프리셋을 삭제할까요? 이미 등록한 데일리 추적은 유지됩니다.'))return;
+  saveBusy=true;setRunDisabled(runBlocked);$("strategy").disabled=true;
+  try{
+    await api("/v1/presets/"+s.id+"/delete",{confirm:true});
+    catalog.strategies=catalog.strategies.filter(x=>x.id!==s.id);
+    select("strategy",strategyChoices());chooseStrategy();
+    presetStatus("개인 프리셋 삭제 완료 · "+s.label);
+  }catch(e){presetStatus(e.message,"error");}finally{saveBusy=false;$("strategy").disabled=!catalog;setRunDisabled(runBlocked);}
+}
 async function savePreset(){
   const s=currentStrategy();if(!s||preview||!token||saveBusy||runBusy||trackingBusy)return;
   try{
@@ -220,7 +231,7 @@ $("indicator").onchange=()=>{const i=indicatorOption();if(!i)return;if(i.default
 for(const id of ["lower","upper"])$(id).addEventListener("input",updateRegimeRule);
 $("reset-editor").onclick=chooseStrategy;$("reset-individual").onclick=chooseStrategy;
 $("individual-run").onclick=()=>$("runform").requestSubmit();
-$("save-preset").onclick=savePreset;
+$("save-preset").onclick=savePreset;$("delete-preset").onclick=deletePreset;
 $("params").onchange=()=>{const s=currentStrategy();if(!s||s.switch)return;try{let p=JSON.parse($("params").value);if(!p||Array.isArray(p)||typeof p!=="object")throw Error("JSON 객체를 입력하세요.");if(p.symbol&&catalog.symbols.includes(p.symbol))$("symbol").value=p.symbol;if(p.signal_symbol&&catalog.symbols.includes(p.signal_symbol))$("signal").value=p.signal_symbol;loadIndividual(s,p);updateOptions();presetStatus("");}catch(e){presetStatus(e.message,"error");}};
 
 $("editor-run").onclick=()=>{$("runform").requestSubmit();};
@@ -264,7 +275,7 @@ let trackingView="research",trackingBusy=false,trackingReady=false,tracks=[];
 function trackingStatus(message,state="normal"){$("tracking-status").textContent=message;$("tracking-status").dataset.state=state;}
 function trackingControls(){
   const connected=!!catalog&&!!token&&!preview;
-  $("tracking-preset").disabled=!connected||trackingBusy||!catalog?.strategies.some(s=>s.saved);
+  $("tracking-preset").disabled=!connected||trackingBusy||!catalog?.strategies.length;
   $("tracking-source").disabled=!connected||trackingBusy||!trackingReady;
   $("tracking-register").disabled=!connected||trackingBusy||!trackingReady||!$("tracking-preset").value||runBusy||saveBusy;
   $("tracking-reload").disabled=trackingBusy;
@@ -282,7 +293,7 @@ function clearTracks(){
 }
 async function trackingOptions(){
   trackingReady=false;
-  const s=catalog?.strategies.find(x=>x.saved&&x.id===$("tracking-preset").value);
+  const s=catalog?.strategies.find(x=>x.id===$("tracking-preset").value);
   $("tracking-cash").value=s?usd(s.cash):"—";trackingControls();
   if(!s)return;
   const result=await api("/v1/options?"+new URLSearchParams({symbol:s.params.symbol,signal_symbol:s.params.signal_symbol,period:"historical"}));
@@ -290,18 +301,18 @@ async function trackingOptions(){
 }
 async function trackingTask(fn){
   if(trackingBusy||runBusy||saveBusy||$("login").disabled)return;
-  trackingBusy=true;trackingControls();
-  try{await fn();}catch(e){trackingStatus(e.message,"error");}finally{trackingBusy=false;trackingControls();renderTracks();}
+  trackingBusy=true;trackingControls();setRunDisabled(runBlocked);
+  try{await fn();}catch(e){trackingStatus(e.message,"error");}finally{trackingBusy=false;trackingControls();setRunDisabled(runBlocked);renderTracks();}
 }
 async function loadTracking(){
   if(!catalog||!token||preview){clearTracks();return;}
   return trackingTask(async()=>{
     trackingStatus("서버 추적 목록을 불러오는 중…");
-    const saved=catalog.strategies.filter(s=>s.saved).map(s=>({id:s.id,label:s.label}));
-    select("tracking-preset",saved.length?saved:[{id:"",label:"먼저 개인 프리셋을 저장하세요"}],$("tracking-preset").value);
+    const choices=catalog.strategies.map(s=>({id:s.id,label:(s.saved?"내 프리셋 · ":"기본 · ")+s.label}));
+    select("tracking-preset",choices.length?choices:[{id:"",label:"전략이 없습니다"}],$("tracking-preset").value);
     $("tracking-start").max=catalog.latest;if(!$("tracking-start").value)$("tracking-start").value=catalog.latest;
     tracks=(await api("/v1/tracking")).tracks;await trackingOptions();
-    trackingStatus(saved.length?"추적할 프리셋과 시작일을 선택하세요.":"전략 연구실에서 개인 프리셋을 먼저 저장하세요.");
+    trackingStatus(choices.length?"기본 또는 개인 프리셋과 시작일을 선택하세요.":"등록 가능한 전략이 없습니다.");
   });
 }
 const holdingText=h=>Object.entries(h||{}).map(([symbol,n])=>symbol+" "+String(n)+"주").join(" · ")||"없음";
@@ -325,6 +336,15 @@ function renderTracks(){
     },!s);
     action("지금 갱신",async()=>{const r=await api("/v1/tracking/"+t.id+"/refresh",{});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.status==="error"?r.error:"갱신 확인 · "+r.last_session,r.status==="error"?"error":"normal");},!t.enabled);
     action(t.enabled?"일시중지":"재개",async()=>{const r=await api("/v1/tracking/"+t.id+"/state",{enabled:!t.enabled});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.enabled?"자동 추적을 재개했습니다.":"자동 추적을 일시중지했습니다.");});
+    action("삭제",async()=>{
+      if(!window.confirm('"'+t.label+'" 추적과 일별 기록을 삭제할까요? 원본 프리셋은 유지됩니다.'))return;
+      await api("/v1/tracking/"+t.id+"/delete",{confirm:true});
+      tracks=tracks.filter(x=>x.id!==t.id);
+      $("tracking-history-panel").hidden=true;$("tracking-history").replaceChildren();
+      if(full?.tracking_id===t.id){full=null;active=null;$("report").hidden=true;$("empty").hidden=false;$("pin").disabled=true;$("print").disabled=true;}
+      pins=pins.filter(x=>x.tracking_id!==t.id);compare();
+      trackingStatus("추적 삭제 완료 · "+t.label);
+    });actions.children[actions.children.length-1].className="secondary danger";
     card.append(actions);return card;
   });
   $("tracking-list").replaceChildren(...(nodes.length?nodes:[el("p","등록된 추적 전략이 없습니다.","hint")]));
@@ -337,7 +357,7 @@ $("tracking-history-close").onclick=()=>$("tracking-history-panel").hidden=true;
 $("tracking-form").onsubmit=e=>{e.preventDefault();if($("tracking-register").disabled)return;return trackingTask(async()=>{
   const b={preset_id:$("tracking-preset").value,start:$("tracking-start").value,source:$("tracking-source").value};
   if(!b.start)throw Error("추적 시작일을 입력하세요.");
-  trackingStatus("저장된 파라미터로 초기 성과 계산 중…");
+  trackingStatus("선택한 파라미터로 초기 성과 계산 중…");
   const r=await api("/v1/tracking",b);tracks.push(r);trackingStatus("추적 등록 완료 · "+r.last_session);
 });};
 
