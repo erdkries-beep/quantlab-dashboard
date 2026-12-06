@@ -10,4 +10,6 @@ Static user interface for an authenticated research API. This repository contain
 
 
 ### Daily paper tracking
-After connecting to the private research API, save a named strategy preset and select it in Daily Tracking. Set the start date and source; initial capital comes from the saved preset. The Oracle daily-market task refreshes active tracks after its update, audit and backup. The dashboard reads private results, recent daily snapshots and the latest complete report; pause/resume and manual refresh never place orders. No private data or API credentials are committed to this site.
+After connecting to the private research API, select any built-in or named personal preset in Daily Tracking. Set the start date and source; initial capital comes from the saved preset. The Oracle daily-market task (06:30 KST) refreshes active tracks after its update, audit and backup. The dashboard reads private results, recent daily snapshots and the latest complete report; pause/resume and manual refresh never place orders. No private data or API credentials are committed to this site.
+
+Track deletion removes the selected track and its history only. Personal preset deletion removes only the selected personal preset; registered tracks retain their frozen parameters and continue independently. Both actions require confirmation.
