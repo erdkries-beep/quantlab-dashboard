@@ -181,3 +181,14 @@ assert.equal(prefs.get(orderKey),'["a","c","b"]');
 console.log("PASS: drag/drop and arrow ordering, local persistence/reload, new/deleted tracks, no server mutation");
 console.log("PASS: inline history beneath selected card, correct rows, toggle/close, follows reordered card, removed/disconnect cleared");
 console.log("PASS: all presets, track registration/history/report/refresh/pause, independent confirmed deletions, disconnect");
+
+// Authenticated source corrections for exact base strategy only.
+ctx.sourceLink={url:"https://docs.google.com/spreadsheets/d/mock_verified_sheet/edit#gid=123",label:"Verified reference",note:"Display only"};
+vm.runInContext("strategySources={'9t_rsi':sourceLink};catalog={strategies:[{id:'9t_rsi',label:'9T',saved:false},{id:'user_a',label:'Personal',saved:true}]};tracks=[{id:'track_9',preset_id:'9t_rsi'}]",ctx);
+assert.equal(vm.runInContext("verifiedStrategySource({label:'9T'}).url",ctx),ctx.sourceLink.url);
+assert.equal(vm.runInContext("verifiedStrategySource({source_strategy_id:'9t_rsi',label:'custom'}).url",ctx),ctx.sourceLink.url);
+assert.equal(vm.runInContext("verifiedStrategySource({tracking_id:'track_9'}).url",ctx),ctx.sourceLink.url);
+assert.equal(vm.runInContext("verifiedStrategySource({saved_preset_id:'user_a',label:'9T'})",ctx),null);
+assert.equal(vm.runInContext("verifiedStrategySource({source_strategy_id:'user_a',label:'9T'})",ctx),null);
+assert.equal(vm.runInContext("verifiedStrategySource({label:'unknown'})",ctx),null);
+console.log("PASS: authenticated strategy references override base source only; personal presets untouched");
