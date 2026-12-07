@@ -246,7 +246,7 @@ $("connect-form").onsubmit=e=>{e.preventDefault();writeRemember();void login();}
 $("remember").checked=readRemember();
 $("remember").onchange=()=>{writeRemember();if(!$("remember").checked&&navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});};
 $("disconnect").onclick=()=>{
-  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;$("remember").checked=false;writeRemember();token="";base="";catalog=null;options=null;optionSeq++;active=null;full=null;pins=[];
+  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();token="";base="";catalog=null;options=null;optionSeq++;active=null;full=null;pins=[];
   $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
   $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;$("pin").disabled=true;$("print").disabled=true;
   $("connection").textContent="미연결";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
@@ -277,7 +277,70 @@ function table(id,heads,records){const target=$(id),thead=el("thead"),tr=el("tr"
 const cardGroups=[["대표 지표",["total_return","기간 수익률",pct,"시간가중 누적 수익률"],["cagr","연 수익률 (CAGR)",pct,"기하 연복리"],["calmar","칼마 비율",fmt,"CAGR / 최대 낙폭"],["sharpe","샤프 비율",fmt,"일 수익률 변동성 기준"],["sortino","소르티노 비율",fmt,"하락 변동성 기준"]],["낙폭과 회복",["mdd","최대 낙폭",pct,"누적 고점 대비"],["realized_mdd","실현 MDD",pct,"실현손익만 · 입출금 없을 때"],["mean_dd","평균 낙폭",pct,"모든 거래일 포함"],["longest_drawdown_sessions","최장 미회복",days,"고점 미달 연속 거래일"],["average_recovery","평균 회복 기간",days,"회복 완료 구간만"]],["수익 빈도와 시장 노출",["monthly_mean","월평균 수익률",pct,"관측 월 산술평균"],["monthly_win","월 승률",pct,"수익 월 / 관측 월"],["day_win","일 승률",pct,"수익 거래일 / 전체"],["underwater_ratio","고점 아래 비율",pct,"고점 미달 거래일"],["holding_ratio","보유일 비율",pct,"종가 보유수량 기준"]],["거래 효율",["profit_factor","실현 수익 팩터",fmt,"이익 합 / 손실 합"],["return_payoff","손익비",fmt,"이익/손실 거래 수익률"],["avg_win_trade","평균 이익 거래",pct,"비용 포함 원가 대비"],["avg_loss_trade","평균 손실 거래",pct,"비용 포함 원가 대비"],["avg_hold","평균 보유 기간",days,"청산 lot · 평균단가 N/A"]]];
 function colorCell(v,scale){const a=el("span",pct(v));if(v!=null){a.className=tone(v);let rgb=v>=0?($("theme").value==="domestic"?"202,67,76":"37,139,91"):($("theme").value==="domestic"?"50,109,169":"202,67,76");a.dataset.bg="rgba("+rgb+","+(.10+.60*Math.min(Math.abs(v)/scale,1))+")";if(Math.abs(v)/scale>.75)a.style.color="#152436";}return a;}
 function heat(){const {months,years,month_stats:m}=active;const map=new Map(months.map(x=>[x.period,x]));const rows=years.map(y=>[y.period+(y.partial?"*":""),...Array.from({length:12},(_,i)=>{const v=map.get(y.period+"-"+String(i+1).padStart(2,"0"));const s=colorCell(v?.return,.3);if(v?.partial){s.textContent+="*";s.title="부분 월";}return s;}),colorCell(y.return,1),colorCell(y.mdd,.5)]);rows.push(["월평균",...Array.from({length:12},(_,i)=>{const ms=months.filter(x=>Number(x.period.slice(5))===i+1);return colorCell(ms.length?ms.reduce((a,x)=>a+x.return,0)/ms.length:null,.3);}),"—","—"]);table("heatmap",["연도",...Array.from({length:12},(_,i)=>(i+1)+"월"),"Year","MDD"],rows);document.querySelectorAll("span[data-bg]").forEach(s=>s.parentElement.style.setProperty("--cell",s.dataset.bg));$("monthstats").textContent="월 승률 "+pct(m.win_rate)+" ("+m.wins+"/"+m.count+") · 월평균 "+pct(m.mean)+" · 이익 월 "+pct(m.mean_win)+" · 손실 월 "+pct(m.mean_loss)+" · 최고 "+(m.best?.period||"—")+" "+pct(m.best?.return)+" · 최저 "+(m.worst?.period||"—")+" "+pct(m.worst?.return);}
-function render(r){active=r;$("report").hidden=false;$("empty").hidden=true;$("pin").disabled=false;$("print").disabled=false;const m=r.metrics,c=r.config;
+
+// The only write here is an explicitly confirmed change to the research ledger's
+// retention flag. No backtest is submitted and no preset/Drive credentials are sent.
+const retentionViews=new Set();
+function retentionLink(url){
+ const a=el("a","구글 드라이브 전체 원장");a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;
+}
+function retentionDate(ts){return new Date(ts*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"});}
+function mountRetention(host,id,fallback=[]){
+ if(!host)return;
+ host.dataset.runId=id;
+ retentionViews.forEach(v=>{if(v.host===host||(!v.host.isConnected&&v.host!==host))retentionViews.delete(v);});
+ host.hidden=false;host.replaceChildren(el("p","원장 보관 상태 확인 중…","hint"));
+ if(!token||preview||!catalog||!/^[a-f0-9]{64}$/.test(id)){host.hidden=true;return;}
+ const v={host,id,token,base,fallback};retentionViews.add(v);
+ void loadRetention(v);
+}
+function validRetentionView(v){return v.host.isConnected&&v.token===token&&v.base===base&&v.host.dataset.runId===v.id&&retentionViews.has(v);}
+async function loadRetention(v){
+ try{
+   const st=await api("/v1/research/retention/"+v.id);
+   if(!validRetentionView(v))return;
+   if(st.run_id!==v.id||typeof st.pinned!=="boolean"||!Array.isArray(st.archives))throw Error("보관 상태 형식 오류");
+   drawRetention(v,st);
+ }catch(e){
+   if(!validRetentionView(v))return;
+   const row=el("div",undefined,"history-actions");
+   for(const url of v.fallback)row.append(retentionLink(url));
+   const note=el("span",e.httpStatus===404?"영구보관 기능은 연구 서버 적용 후 사용할 수 있습니다.":"원장 보관 상태를 확인할 수 없습니다.","hint");
+   const retry=el("button","상태 다시 확인","secondary");retry.type="button";retry.onclick=()=>void loadRetention(v);
+   row.append(note,retry);v.host.replaceChildren(row);
+ }
+}
+function drawRetention(v,st){
+ if(!validRetentionView(v))return;
+ const row=el("div",undefined,"history-actions");
+ const urls=[...new Set(st.archives.filter(a=>a.state==="available").map(a=>archiveURL({archive:a})).filter(Boolean))];
+ for(const url of urls)row.append(retentionLink(url));
+ let message=st.pinned?"★ 영구보관 지정됨":st.state==="available"&&st.expires_at?"90일 보관 · 만료 예정 "+retentionDate(st.expires_at):st.state==="pending"?"Drive 업로드 대기 · 업로드 후 90일":st.state==="expired"?"90일 보관 만료 · 전체 원장 휴지통 이동 (보고서·실행 조건 보존)":"전체 원장 미보관 후보 (성과·조건 보존)";
+ row.append(el("span",message,"retention-note"));
+ if(st.eligible||st.pinned){
+   const button=el("button",st.pinned?"★ 영구보관 해제":"☆ 영구보관","secondary");button.type="button";
+   button.onclick=async()=>{
+     if(!validRetentionView(v)||button.disabled)return;
+     const keep=!st.pinned;
+     if(!window.confirm(keep?"확정 당시의 전체 원장을 영구보관할까요? 이후 날짜가 추가된 원장은 일반 90일 보관 대상입니다.":"영구보관을 해제할까요? 최초 업로드 후 90일이 지났다면 다음 정리 때 휴지통 이동 대상이 됩니다."))return;
+     button.disabled=true;
+     try{
+       const updated=await api("/v1/research/retention/"+v.id,{keep});
+       if(!validRetentionView(v))return;
+       if(updated.run_id!==v.id||updated.pinned!==keep)throw Error("보관 상태가 확인되지 않았습니다.");
+       for(const w of retentionViews)if(w.id===v.id&&validRetentionView(w))drawRetention(w,updated);
+     }catch(e){if(validRetentionView(v)){error.textContent=e.message;button.disabled=false;}}
+   };
+   row.append(button);
+ }
+ const error=el("p","","hint");error.setAttribute("role","status");
+ v.host.replaceChildren(row,error);
+}
+
+function render(r){active=r;$("report").hidden=false;
+ if(!preview&&!r.tracking_id&&/^[a-f0-9]{64}$/.test(r.id||""))mountRetention($("report-retention"),r.id,[]);
+ else {$("report-retention").hidden=true;$("report-retention").replaceChildren();}
+$("empty").hidden=true;$("pin").disabled=false;$("print").disabled=false;const m=r.metrics,c=r.config;
 const warning=$("no-trade-warning");warning.hidden=m.filled_orders!==0;warning.textContent="";
 if(m.filled_orders===0){
   const p=c.spec.params||{},blocked=p.regimes?tierBlockers(p.regimes,p.virtual_first):[];
@@ -405,7 +468,7 @@ if(preview){const p=window.__QL_PREVIEW__;$("connection").textContent="비공개
 let historyBusy=false,historySeq=0;
 const historyStatus=(message,error=false)=>{$("history-status").textContent=message;$("history-status").dataset.state=error?"error":"normal";};
 function clearHistory(){historySeq++;historyBusy=false;$("history-load").disabled=false;$("history-id").value="";$("history-details").hidden=true;$("history-details").replaceChildren();historyStatus("");}
-function archiveURL(link){const ref=link?.archive?.archive_ref;return typeof ref==="string"&&/^https:\/\/drive\.google\.com\/file\/d\/[A-Za-z0-9_-]+\/view$/.test(ref)?ref:null;}
+function archiveURL(link){const ref=link?.archive?.archive_ref;return link?.archive?.state!=="expired"&&typeof ref==="string"&&/^https:\/\/drive\.google\.com\/file\/d\/[A-Za-z0-9_-]+\/view$/.test(ref)?ref:null;}
 function copyID(id){const b=el("button","ID 복사","secondary");b.type="button";b.onclick=async()=>{try{await navigator.clipboard.writeText(id);historyStatus("ID를 복사했습니다.");}catch{historyStatus("복사할 수 없습니다. 입력창의 ID를 복사하세요.",true);}};return b;}
 function showStoredMeta(meta,jobCandidate=null){
   const box=$("history-details");box.hidden=false;box.replaceChildren();
@@ -414,8 +477,10 @@ function showStoredMeta(meta,jobCandidate=null){
   box.append(el("h3",title),el("p","Run ID: "+(meta?.id||jobCandidate?.run_id||"없음"),"history-id-text"),el("p","CAGR "+pct(metrics.cagr)+" · MDD "+pct(metrics.mdd)+" · 누적 수익률 "+pct(metrics.total_return)+" · 거래일 "+(metrics.sessions??"—"),"history-metrics"));
   const controls=el("div",undefined,"history-actions");if(meta?.id||jobCandidate?.run_id)controls.append(copyID(meta?.id||jobCandidate.run_id));
   if(config?.spec||jobCandidate?.request||links.length){const b=el("button","실행 조건 불러오기");b.type="button";b.onclick=()=>void restoreStoredConditions(meta,jobCandidate,b);controls.append(b);}else box.append(el("p","실행 조건이 복구되지 않은 기록입니다.","hint"));
-  const urls=[...new Set(links.map(archiveURL).filter(Boolean))];for(const url of urls){const a=el("a","구글 드라이브 전체 원장");a.href=url;a.target="_blank";a.rel="noopener noreferrer";controls.append(a);}box.append(controls);
-  if(urls.length&&!links.some(x=>x.ledger_pending))box.append(el("p","원장이 Drive에 이관되었습니다. 저장된 전체 보고서는 조회할 수 있으며, 새 기간 필터는 Drive 원장을 이용해야 합니다.","hint"));
+  const urls=[...new Set(links.map(archiveURL).filter(Boolean))];box.append(controls);
+  const id=meta?.id||jobCandidate?.run_id;
+  if(id){const retention=el("div",undefined,"retention-box");box.append(retention);mountRetention(retention,id,urls);}
+  if(urls.length&&!links.some(x=>x.ledger_pending))box.append(el("p","저장된 전체 보고서는 원장 보관 기간과 관계없이 조회할 수 있습니다. 임의 기간 재분석에는 원장이 필요합니다.","hint"));
   const detail=el("details"),sum=el("summary","실행 조건 · 성과 · 데이터 및 엔진 버전"),pre=el("pre",JSON.stringify({config,request:jobCandidate?.request||null,metrics,links,configuration_complete:meta?.configuration_complete??false},null,2));detail.append(sum,pre);box.append(detail);
 }
 
@@ -499,7 +564,7 @@ async function restoreStoredConditions(meta,candidate,button){
   finally{restoringConditions=false;button.disabled=false;if(stillCurrent()){historyBusy=false;$("history-load").disabled=false;}setRunDisabled(runBlocked);}
 }
 
-function hideOldReport(){active=null;full=null;$("report").hidden=true;$("empty").hidden=true;$("print").disabled=true;$("pin").disabled=true;}
+function hideOldReport(){active=null;full=null;if($("report-retention")){$("report-retention").dataset.runId="";$("report-retention").hidden=true;$("report-retention").replaceChildren();}$("report").hidden=true;$("empty").hidden=true;$("print").disabled=true;$("pin").disabled=true;}
 async function storedRun(id,sequence,candidate=null){
   let meta=null;try{meta=await api("/v1/research/runs/"+id);}catch(e){if(e.httpStatus!==404)throw e;}
   if(sequence!==historySeq)return;
