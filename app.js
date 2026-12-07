@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id), el=(tag,txt,cls)=>{const e=document.cre
 const fmt=(v,d=2)=>v==null||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{maximumFractionDigits:d,minimumFractionDigits:d});
 const pct=v=>v==null?"—":(v>0?"+":"")+fmt(v*100)+"%", usd=v=>v==null?"—":"$"+fmt(v), days=v=>v==null?"—":fmt(v,Number.isInteger(v)?0:1)+"일", tone=v=>v>0?"gain":v<0?"loss":"";
 let token="",base="",catalog=null,active=null,full=null,pins=[],options=null,preview=!!window.__QL_PREVIEW__,optionSeq=0;
+let restoredDraft=null,restoringConditions=false;
 const status=t=>{$("status").textContent=t;$("editor-status").textContent=t;};
 function select(id,items,value){const s=$(id);s.replaceChildren(...items.map(o=>{let e=el("option",o.label);e.value=o.id;e.disabled=o.enabled===false;return e;}));if(value&&items.some(o=>o.id===value))s.value=value;}
 async function api(path,body){const r=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Authorization":"Bearer "+token,...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",referrerPolicy:"no-referrer",redirect:"error",credentials:"omit"});if(r.status===404||r.status===410){const e=Error("API 주소가 올바르지 않습니다. /quantlab-api까지 입력하세요.");e.httpStatus=r.status;throw e;}let data;try{data=await r.json();}catch{throw Error("API 응답을 확인하세요.");}if(!r.ok){const e=Error(typeof data.detail==="string"?data.detail:"요청을 확인하세요.");e.httpStatus=r.status;throw e;}return data;}
@@ -42,12 +43,12 @@ async function runQueued(body){
 
 function strategyChoices(){return catalog.strategies.map(s=>({id:s.id,label:s.saved?"내 프리셋 · "+s.label:s.label}));}
 function showCatalog(c){catalog=c;refreshWorkerStatus();$("strategy").disabled=false;setRunDisabled(preview);select("strategy",strategyChoices());$("preset-panel").hidden=preview;for(const id of ["symbol","signal"])select(id,c.symbols.map(s=>({id:s,label:s})));select("indicator",c.indicators);$("end").value=c.latest||"";$("start").value="2015-01-02";chooseStrategy();}
-function chooseStrategy(){const s=catalog?.strategies.find(x=>x.id===$("strategy").value);if(!s)return;const p=s.params;$("symbol").value=p.symbol;$("signal").value=p.signal_symbol;$("cash").value=s.cash;$("switch-editor").hidden=!s.switch;$("individual-editor").hidden=!!s.switch;$("regime").hidden=!s.switch;$("params").value=JSON.stringify(s.switch?Object.fromEntries(Object.entries(p).filter(([k])=>!FORM_FIELDS.has(k))):p,null,2);$("advanced-note").textContent=s.switch?"티어·레짐·종목 설정은 오른쪽 직접 입력 화면에서 수정하세요. 이곳은 수수료·재투자·추가 주문 등 고급 설정(소수 비율)입니다.":"오른쪽 입력과 동기화되는 고급 JSON입니다. 비율은 소수 형식입니다.";if(s.switch){$("editor-preset").textContent=s.id==="free_switch"?"새 연구 템플릿 · 1T에서 자유롭게 구성하세요 (0% 매수·매도율은 입력 예시)":s.label+" 기반 · 자유롭게 수정하세요";loadRegime(p);loadTierEditor(p);}else loadIndividual(s,p);$("preset-name").value="";presetStatus(s.saved?"저장된 프리셋을 불러왔습니다. 수정 후 새 이름으로 저장할 수 있습니다.":"");updateOptions();}
+function chooseStrategy(){restoredDraft=null;const s=catalog?.strategies.find(x=>x.id===$("strategy").value);if(!s)return;const p=s.params;$("symbol").value=p.symbol;$("signal").value=p.signal_symbol;$("cash").value=s.cash;$("switch-editor").hidden=!s.switch;$("individual-editor").hidden=!!s.switch;$("regime").hidden=!s.switch;$("params").value=JSON.stringify(s.switch?Object.fromEntries(Object.entries(p).filter(([k])=>!FORM_FIELDS.has(k))):p,null,2);$("advanced-note").textContent=s.switch?"티어·레짐·종목 설정은 오른쪽 직접 입력 화면에서 수정하세요. 이곳은 수수료·재투자·추가 주문 등 고급 설정(소수 비율)입니다.":"오른쪽 입력과 동기화되는 고급 JSON입니다. 비율은 소수 형식입니다.";if(s.switch){$("editor-preset").textContent=s.id==="free_switch"?"새 연구 템플릿 · 1T에서 자유롭게 구성하세요 (0% 매수·매도율은 입력 예시)":s.label+" 기반 · 자유롭게 수정하세요";loadRegime(p);loadTierEditor(p);}else loadIndividual(s,p);$("preset-name").value="";presetStatus(s.saved?"저장된 프리셋을 불러왔습니다. 수정 후 새 이름으로 저장할 수 있습니다.":"");updateOptions();}
 // Direct percentage editor. Decimal shifts use strings, not binary rounding.
 const REGIME_NAMES=["바닥","중간","천장"];
 const FORM_FIELDS=new Set(["symbol","signal_symbol","indicator","lookback","lower","upper","regimes","center_base","center_monthly_factor","center_anchor","virtual_first"]);
 let tierDrafts={},runBusy=false,runBlocked=true,saveBusy=false,individualFields=[],individualOriginal=null;
-function setRunDisabled(blocked){runBlocked=!!blocked;$("run").disabled=runBlocked||runBusy;$("editor-run").disabled=runBlocked||runBusy||saveBusy;$("run").disabled=runBlocked||runBusy||saveBusy;$("individual-run").disabled=runBlocked||runBusy||saveBusy;$("save-preset").disabled=preview||!token||!catalog||saveBusy||runBusy||trackingBusy;$("delete-preset").disabled=preview||!token||!currentStrategy()?.saved||saveBusy||runBusy||trackingBusy;}
+function setRunDisabled(blocked){runBlocked=!!blocked;$("run").disabled=runBlocked||runBusy;$("editor-run").disabled=runBlocked||runBusy||saveBusy||restoringConditions;$("run").disabled=runBlocked||runBusy||saveBusy||restoringConditions;$("individual-run").disabled=runBlocked||runBusy||saveBusy||restoringConditions;$("save-preset").disabled=preview||!token||!catalog||saveBusy||runBusy||trackingBusy||restoringConditions;$("delete-preset").disabled=preview||!token||!currentStrategy()?.saved||saveBusy||runBusy||trackingBusy||restoringConditions;}
 function decimalShift(value,places=0){
   let s=String(value??"").trim().replace(/%$/,"").trim(),m=s.match(/^([+-]?)(\d*)(?:\.(\d*))?$/);
   if(!m||!(m[2]+(m[3]||""))||s.length>80)throw Error("숫자를 입력하세요.");
@@ -130,12 +131,13 @@ function loadRegime(p){
 function switchParams(s){
   const a=JSON.parse($("params").value);if(!a||typeof a!=="object"||Array.isArray(a))throw Error("고급 설정은 JSON 객체여야 합니다.");
   if(Object.keys(a).some(k=>FORM_FIELDS.has(k)))throw Error("티어, 종목, 레짐 값은 직접 입력 화면에서 수정하세요.");
-  const p={...s.params,...a,regimes:collectTiers(),symbol:$("symbol").value,signal_symbol:$("signal").value};
+  const p={...(restoredDraft?.strategy===s.id?restoredDraft.params:s.params),...a,regimes:collectTiers(),symbol:$("symbol").value,signal_symbol:$("signal").value};
   p.virtual_first=$("virtual-first").checked;
   const blocked=tierBlockers(p.regimes,p.virtual_first);if(blocked.length)throw Error(blocked.join("·")+" 1티어 0%: 가상 0주 매수를 켜거나 배분을 수정하세요.");
   const i=indicatorOption(),r={indicator:i.id,lookback:readInt($("lookback").value,1,1000,"지표 기간"),...thresholdValues(),signal_symbol:p.signal_symbol};
+  if(restoredDraft?.strategy===s.id&&r.indicator===p.indicator){for(const k of ["lower","upper"])if(sameNumber(r[k],p[k]))r[k]=p[k];}
   // Keep the original config valid before applying separate indicator overrides.
-  if(i.id==="center"){const base=decimalShift($("center-base").value),factor=decimalShift($("center-factor").value),anchor=$("center-anchor").value;if(Number(base)<=0||Number(factor)<=0||!anchor)throw Error("중심주가 기준 가격, 월 배수, 기준일을 입력하세요.");p.center_base=base;p.center_monthly_factor=factor;p.center_anchor=anchor;}
+  if(i.id==="center"){const base=decimalShift($("center-base").value),factor=decimalShift($("center-factor").value),anchor=$("center-anchor").value;if(Number(base)<=0||Number(factor)<=0||!anchor)throw Error("중심주가 기준 가격, 월 배수, 기준일을 입력하세요.");p.center_base=restoredDraft?.strategy===s.id&&sameNumber(base,p.center_base)?p.center_base:base;p.center_monthly_factor=restoredDraft?.strategy===s.id&&sameNumber(factor,p.center_monthly_factor)?p.center_monthly_factor:factor;p.center_anchor=anchor;}
   return {p,r};
 }
 
@@ -191,7 +193,7 @@ function strategyBody(s){
   return {strategy:s.id,cash:$("cash").value,params:readIndividual()};
 }
 async function deletePreset(){
-  const s=currentStrategy();if(!s?.saved||preview||!token||saveBusy||runBusy||trackingBusy)return;
+  const s=currentStrategy();if(!s?.saved||preview||!token||saveBusy||runBusy||trackingBusy||restoringConditions)return;
   if(!window.confirm('"'+s.label+'" 개인 프리셋을 삭제할까요? 이미 등록한 데일리 추적은 유지됩니다.'))return;
   saveBusy=true;setRunDisabled(runBlocked);$("strategy").disabled=true;
   try{
@@ -202,7 +204,7 @@ async function deletePreset(){
   }catch(e){presetStatus(e.message,"error");}finally{saveBusy=false;$("strategy").disabled=!catalog;setRunDisabled(runBlocked);}
 }
 async function savePreset(){
-  const s=currentStrategy();if(!s||preview||!token||saveBusy||runBusy||trackingBusy)return;
+  const s=currentStrategy();if(!s||preview||!token||saveBusy||runBusy||trackingBusy||restoringConditions)return;
   try{
     const name=$("preset-name").value.trim()||(s.switch?$("experiment-name").value.trim():"");
     if(!name)throw Error("프리셋 이름을 입력하세요.");
@@ -244,7 +246,7 @@ $("connect-form").onsubmit=e=>{e.preventDefault();writeRemember();void login();}
 $("remember").checked=readRemember();
 $("remember").onchange=()=>{writeRemember();if(!$("remember").checked&&navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});};
 $("disconnect").onclick=()=>{
-  if(runBusy||saveBusy||trackingBusy)return;clearHistory();$("remember").checked=false;writeRemember();token="";base="";catalog=null;options=null;optionSeq++;active=null;full=null;pins=[];
+  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;$("remember").checked=false;writeRemember();token="";base="";catalog=null;options=null;optionSeq++;active=null;full=null;pins=[];
   $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
   $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;$("pin").disabled=true;$("print").disabled=true;
   $("connection").textContent="미연결";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
@@ -411,10 +413,92 @@ function showStoredMeta(meta,jobCandidate=null){
   const title=meta?.label||spec.strategy||request.strategy||"저장된 후보";
   box.append(el("h3",title),el("p","Run ID: "+(meta?.id||jobCandidate?.run_id||"없음"),"history-id-text"),el("p","CAGR "+pct(metrics.cagr)+" · MDD "+pct(metrics.mdd)+" · 누적 수익률 "+pct(metrics.total_return)+" · 거래일 "+(metrics.sessions??"—"),"history-metrics"));
   const controls=el("div",undefined,"history-actions");if(meta?.id||jobCandidate?.run_id)controls.append(copyID(meta?.id||jobCandidate.run_id));
+  if(config?.spec||jobCandidate?.request||links.length){const b=el("button","실행 조건 불러오기");b.type="button";b.onclick=()=>void restoreStoredConditions(meta,jobCandidate,b);controls.append(b);}else box.append(el("p","실행 조건이 복구되지 않은 기록입니다.","hint"));
   const urls=[...new Set(links.map(archiveURL).filter(Boolean))];for(const url of urls){const a=el("a","구글 드라이브 전체 원장");a.href=url;a.target="_blank";a.rel="noopener noreferrer";controls.append(a);}box.append(controls);
   if(urls.length&&!links.some(x=>x.ledger_pending))box.append(el("p","원장이 Drive에 이관되었습니다. 저장된 전체 보고서는 조회할 수 있으며, 새 기간 필터는 Drive 원장을 이용해야 합니다.","hint"));
   const detail=el("details"),sum=el("summary","실행 조건 · 성과 · 데이터 및 엔진 버전"),pre=el("pre",JSON.stringify({config,request:jobCandidate?.request||null,metrics,links,configuration_complete:meta?.configuration_complete??false},null,2));detail.append(sum,pre);box.append(detail);
 }
+
+// Restore resolved historical parameters, never mutate the catalog or save a preset.
+function completeShape(template,value){
+  if(Array.isArray(template))return Array.isArray(value)&&value.length>0&&value.every(v=>completeShape(template[0],v));
+  if(template&&typeof template==="object")return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(template).every(k=>Object.hasOwn(value,k)&&completeShape(template[k],value[k]));
+  return value!==undefined;
+}
+function restorePlan(meta,candidate){
+  const config=meta?.config||{},spec=config.spec||null,selection=meta?.selection||{},request=candidate?.request?.body||candidate?.request||{};
+  const params=spec?.params||request.params;
+  if(!params||typeof params!=="object"||Array.isArray(params))throw Error("실행 파라미터가 복구되지 않은 기록입니다.");
+  if(!spec&&request.regime&&Object.keys(request.regime).length)throw Error("과거 레짐 재정의의 최종 설정이 없어 정확히 복원할 수 없습니다.");
+  const engine=spec?.strategy||request.strategy;
+  const builtin=catalog.strategies.filter(s=>!s.saved);
+  const strategy=builtin.find(s=>s.id===request.strategy&&(!spec||(s.switch?engine==="universal_switch":engine===s.id)))||
+    builtin.find(s=>s.id===engine)||((engine==="universal_switch"||params.indicator&&params.regimes)?builtin.find(s=>s.id==="free_switch"):null);
+  if(!strategy)throw Error("현재 홈페이지에서 지원하지 않는 전략입니다.");
+  // Do not merge missing parameters into today's preset and imply exact reproduction.
+  if(!completeShape(strategy.params,params))throw Error("전체 파라미터 중 일부가 복구되지 않아 정확히 불러올 수 없습니다. 저장된 실행 조건을 확인하세요.");
+  if(spec?.flows&&Object.keys(spec.flows).length)throw Error("입출금 조건이 있는 기록은 현재 홈페이지 입력창으로 복원할 수 없습니다.");
+  if(!catalog.symbols.includes(params.symbol)||!catalog.symbols.includes(params.signal_symbol))throw Error("현재 지원되지 않는 거래 종목 또는 기준 종목입니다.");
+  if(strategy.switch&&!catalog.indicators.some(i=>i.id===params.indicator))throw Error("현재 지원되지 않는 레짐 지표입니다.");
+  const cash=String(spec?.initial_cash??request.cash??"");
+  if(!Number.isFinite(Number(cash))||Number(cash)<1||Number(cash)>1e9)throw Error("초기 자본이 복구되지 않았습니다.");
+  const period=selection.period_mode||request.period_mode||(meta?.range?.fictional?"blackswan":"historical");
+  if(!["historical","blackswan"].includes(period))throw Error("기간 모드를 복원할 수 없습니다.");
+  const plan={strategy,params:JSON.parse(JSON.stringify(params)),cash,period,partial:!spec,sourceInferred:false,engineVersion:config.engine_version,dataVersion:config.data_version};
+  if(period==="historical"){
+    plan.start=spec?.start||request.start||selection.start;plan.end=spec?.end||request.end||selection.end;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(plan.start||"")||!/^\d{4}-\d{2}-\d{2}$/.test(plan.end||"")||plan.start>plan.end)throw Error("실행 기간이 복구되지 않았습니다.");
+    plan.source=selection.source||request.source||selection.dataset_mode||(request.start?"auto":null);
+    if(!plan.source){plan.source=config.dataset_id==="actual"?"auto":config.dataset_id;plan.sourceInferred=true;}
+    if(!plan.source)throw Error("주가 출처가 복구되지 않았습니다.");
+  }else{
+    plan.first=readInt(selection.scenario_start_day??request.scenario_start_day??meta?.range?.scenario_start_day,1,10000,"시작 거래일");
+    plan.last=readInt(selection.scenario_end_day??request.scenario_end_day??meta?.range?.scenario_end_day,plan.first,10000,"종료 거래일");
+  }
+  return plan;
+}
+async function restoreStoredConditions(meta,candidate,button){
+  if(!token||!catalog||preview||historyBusy||restoringConditions||runBusy||saveBusy||trackingBusy||$("login").disabled)return;
+  restoringConditions=true;historyBusy=true;button.disabled=true;$("history-load").disabled=true;setRunDisabled(runBlocked);
+  const sequence=historySeq,currentToken=token,currentBase=base;
+  const stillCurrent=()=>sequence===historySeq&&token===currentToken&&base===currentBase;
+  historyStatus("저장된 실행 조건 확인 중…");
+  try{
+    // A Run ID may have no retained report. Use its linked immutable job request if needed.
+    if(!candidate?.request&&meta?.links?.length){
+      const link=meta.links[0];
+      try{const j=await api("/v1/research/jobs/"+link.job_id);candidate=j.candidates?.find(c=>c.run_id===meta.id&&c.trial===link.trial)||null;}
+      catch(e){if(!meta?.config?.spec)throw e;}
+    }
+    if(!stillCurrent())return;
+    const plan=restorePlan(meta,candidate),p=plan.params,s=plan.strategy;
+    // Confirm the historical source is still supported before touching the form.
+    const opts=await api("/v1/options?"+new URLSearchParams({symbol:p.symbol,signal_symbol:p.signal_symbol,period:plan.period}));
+    if(!stillCurrent())return;
+    const sc=opts.period_options.find(x=>x.id==="blackswan");
+    if(plan.period==="historical"&&!opts.source_options.some(x=>x.id===plan.source&&x.enabled!==false))throw Error("당시 주가 출처가 현재 지원되지 않습니다.");
+    if(plan.period==="blackswan"&&(!sc?.enabled||plan.last>sc.last_day))throw Error("당시 가상 시나리오 범위를 현재 지원하지 않습니다.");
+    optionSeq++;options=opts;
+    $("strategy").value=s.id;restoredDraft={strategy:s.id,params:JSON.parse(JSON.stringify(p))};
+    $("symbol").value=p.symbol;$("signal").value=p.signal_symbol;$("cash").value=plan.cash;$("period").value=plan.period;
+    const fictional=plan.period==="blackswan";$("historic").hidden=fictional;$("fictional").hidden=!fictional;
+    select("source",opts.source_options,plan.source);
+    if(sc){$("first").max=sc.last_day;$("last").max=sc.last_day;}
+    if(fictional){$("first").value=String(plan.first);$("last").value=String(plan.last);}else{$("start").value=plan.start;$("end").value=plan.end;}
+    $("switch-editor").hidden=!s.switch;$("individual-editor").hidden=!!s.switch;$("regime").hidden=!s.switch;
+    $("params").value=JSON.stringify(s.switch?Object.fromEntries(Object.entries(p).filter(([k])=>!FORM_FIELDS.has(k))):p,null,2);
+    $("advanced-note").textContent=s.switch?"저장된 실행 조건 · 티어·레짐은 직접 입력 화면에서 수정하세요. 고급 비율은 소수 형식입니다.":"저장된 실행 조건 · 비율은 소수 형식입니다.";
+    if(s.switch){$("editor-preset").textContent="저장된 연구 조건 · "+(meta?.label||s.label);loadRegime(p);loadTierEditor(p);}
+    else loadIndividual(s,p);
+    $("preset-name").value="";presetStatus("저장된 실행 조건을 임시로 불러왔습니다. 원본 프리셋은 변경하지 않았습니다.");
+    setRunDisabled(false);setView("research");
+    const version="당시 데이터 "+(plan.dataVersion??"미확인")+" / 엔진 "+(plan.engineVersion??"미확인")+" · 재실행은 현재 데이터와 엔진을 사용합니다.";
+    const msg="실행 조건 복원 완료 · "+(plan.partial?"저장된 요청 기준 (당시 전체 결과 설정 미확인) · ":"")+(plan.sourceInferred?"주가 출처는 저장 데이터에서 추정 · ":"")+"수정하거나 백테스트 실행을 누르세요. "+version;
+    historyStatus(msg);status("저장된 실행 조건 복원 · 아직 실행하지 않았습니다.");$("runform").scrollIntoView({block:"start",behavior:"smooth"});
+  }catch(e){if(stillCurrent())historyStatus(e.message,true);}
+  finally{restoringConditions=false;button.disabled=false;if(stillCurrent()){historyBusy=false;$("history-load").disabled=false;}setRunDisabled(runBlocked);}
+}
+
 function hideOldReport(){active=null;full=null;$("report").hidden=true;$("empty").hidden=true;$("print").disabled=true;$("pin").disabled=true;}
 async function storedRun(id,sequence,candidate=null){
   let meta=null;try{meta=await api("/v1/research/runs/"+id);}catch(e){if(e.httpStatus!==404)throw e;}
@@ -432,6 +516,7 @@ async function storedRun(id,sequence,candidate=null){
   }
   if(sequence!==historySeq)return;
   if(!r.metrics||!r.config?.spec||!Array.isArray(r.series)||!r.range)throw Error("저장된 전체 보고서 형식을 확인해 주세요.");
+  if(!meta?.config?.spec)showStoredMeta({...meta,...r,links,configuration_complete:!!r.config?.spec},candidate);
   full={...r,stored_id:id,archived_ledger:archiveOnly};setView("research");render(full);
   historyStatus("저장된 전체 보고서 불러오기 완료 · 재백테스트 없음");
   $("report").scrollIntoView({block:"start",behavior:"smooth"});
@@ -456,3 +541,4 @@ async function lookupStored(raw,candidate=null){
 $("history-form").onsubmit=e=>{e.preventDefault();void lookupStored($("history-id").value);};
 
 if(!preview)void restoreBrowserCredential();
+
