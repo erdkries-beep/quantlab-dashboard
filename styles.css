@@ -61,3 +61,20 @@ button.secondary.danger{color:#a12c38;border-color:#e3c6ca}button.secondary.dang
 .tracking-card[data-drop="before"]{box-shadow:0 -4px 0 #315fbb}
 .tracking-card[data-drop="after"]{box-shadow:0 4px 0 #315fbb}
 @media(max-width:520px){.tracking-card-head{align-items:flex-start}.tracking-grip{font-size:11px;padding:5px 7px}}
+
+/* Daily tracking tags, independent of backtest execution. */
+#tracking-tags-nav{margin-top:22px}
+#tracking-tags-nav[hidden]{display:none}
+.tag-nav-heading h2{font-size:18px;margin:5px 0}
+#tracking-tag-filters{display:flex;flex-direction:column;gap:5px;margin-top:14px}
+.tag-filter{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;background:transparent;color:var(--ink);border:1px solid transparent;padding:9px 10px;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.tag-filter:hover{background:#f4f6f9}
+.tag-filter[aria-pressed="true"]{color:var(--accent);background:#e9f1fa;border-color:#c9d9ee}
+.tag-count{flex-shrink:0;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.tracking-register-tags{margin-top:10px}
+.tracking-tag-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tracking-tag-chip{border:1px solid #d6e1ec;background:#f0f5fa;color:var(--accent);font-size:12px;border-radius:20px;padding:4px 9px;max-width:100%;overflow-wrap:anywhere;font-weight:600}
+.tracking-tag-edit{padding:4px 8px;font-size:11px}
+.tracking-tag-editor{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.tracking-tag-editor input{flex:1;min-width:180px;margin:0}
+@media(max-width:740px){#tracking-tag-filters{display:flex;flex-direction:row;flex-wrap:wrap;gap:5px}.tag-filter{width:auto;max-width:100%;border-color:var(--line)}}
