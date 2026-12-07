@@ -39,3 +39,9 @@ button.secondary.danger{color:#a12c38;border-color:#e3c6ca}button.secondary.dang
 .ql-worker-controls .ql-pc-only input[type=checkbox]{appearance:auto;width:16px!important;height:16px;min-width:16px;flex:0 0 16px;margin:0;padding:0;accent-color:var(--navy)}
 .ql-worker-status{font-size:12px;font-weight:700;color:var(--muted);line-height:1.4;padding:4px 0}
 .ql-worker-status[data-state=on]{color:#197448}.ql-worker-status[data-state=off]{color:#66768a}.ql-worker-status[data-state=mismatch]{color:#b7791f}
+
+/* ID-based research archive lookup. */
+#history-panel h2{margin:6px 0}.history-row{display:flex;gap:8px;align-items:center}.history-row input{flex:1;min-width:0;font-family:monospace}.history-row button{white-space:nowrap;flex:none}
+#history-status{font-size:12px;color:var(--accent);overflow-wrap:anywhere}#history-status[data-state=error]{color:#b22838}
+#history-details{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}.history-id-text{font:11px monospace;overflow-wrap:anywhere}.history-metrics{font-weight:700;font-size:13px}.history-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.history-actions a{color:var(--accent);font-weight:650}.history-candidate-list{max-height:380px;overflow:auto}.history-candidate{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}.history-candidate button{flex:none}
+.brand strong{white-space:nowrap}@media(max-width:650px){.history-row{align-items:stretch;flex-direction:column}.history-row input{font-size:16px}.brand strong{font-size:13px;white-space:normal}.history-candidate{flex-wrap:wrap}}@media print{#history-panel{display:none!important}}
