@@ -369,8 +369,78 @@ $("pin").onclick=()=>{if(pins.some(r=>r.id===active.id&&r.range.start===active.r
 $("filter").onclick=async()=>{if(!full||full.tracking_id||full.archived_ledger)return;try{let q=new URLSearchParams({start:$("viewstart").value,end:$("viewend").value});const r=await api("/v1/runs/"+full.id+"/report?"+q);render({...r,stored_id:full.stored_id,label:full.label,customized:full.customized,config:{...r.config,source_sheet:full.config.source_sheet}});}catch(e){status(e.message);}};$("reset").onclick=()=>render(full);$("scale").onchange=charts;$("theme").onchange=()=>{document.documentElement.style.setProperty("--positive",$("theme").value==="global"?"#258b5b":"#c43e49");document.documentElement.style.setProperty("--negative",$("theme").value==="global"?"#c43e49":"#326da9");heat();};$("print").onclick=()=>window.print();window.addEventListener("resize",()=>{charts();compare();});
 function csv(name,data){if(!data.length)return;const keys=Object.keys(data[0]),esc=x=>{let s=x==null?"":String(x);if(/^[=+@]/.test(s)||s.startsWith("-")&&!Number.isFinite(Number(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};let b=new Blob(["\uFEFF"+[keys.join(","),...data.map(r=>keys.map(k=>esc(r[k])).join(","))].join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(b),a=el("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $("monthcsv").onclick=()=>csv("quantlab-months.csv",active.months);$("yearcsv").onclick=()=>csv("quantlab-years.csv",active.years);$("tradecsv").onclick=()=>csv("quantlab-executions.csv",active.trades);
-// Private daily tracking. The API is the only persistent store.
-let trackingView="research",trackingBusy=false,trackingReady=false,tracks=[];
+// Private daily tracking. Performance records stay on the API; only display order is local.
+let trackingView="research",trackingBusy=false,trackingReady=false,tracks=[],dragTrackId=null;
+const trackOrderKey=()=>"quantlab.track-order.v1:"+base;
+function applyTrackingOrder(rows){
+  try{
+    const order=JSON.parse(localStorage.getItem(trackOrderKey())||"[]");
+    if(!Array.isArray(order))return rows;
+    const rank=new Map(order.filter(x=>typeof x==="string").map((id,i)=>[id,i]));
+    return [...rows].sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity));
+  }catch{return rows;}
+}
+function rememberTrackingOrder(){
+  try{localStorage.setItem(trackOrderKey(),JSON.stringify(tracks.map(t=>t.id)));return true;}catch{return false;}
+}
+function clearTrackDrag(){
+  dragTrackId=null;
+  for(const card of $("tracking-list").children){delete card.dataset.drop;delete card.dataset.dragging;}
+}
+function rearrangeTrack(id,targetId,after){
+  if(trackingBusy||!token||id===targetId)return false;
+  const source=tracks.find(t=>t.id===id);
+  if(!source||!tracks.some(t=>t.id===targetId))return false;
+  const next=tracks.filter(t=>t.id!==id);
+  next.splice(next.findIndex(t=>t.id===targetId)+(after?1:0),0,source);
+  if(next.every((t,i)=>t.id===tracks[i].id))return false;
+  tracks=next;
+  const saved=rememberTrackingOrder();
+  clearTrackDrag();renderTracks();
+  trackingStatus(saved?"추적 카드 순서를 저장했습니다.":"순서를 변경했습니다. 브라우저 저장을 사용할 수 없어 새로고침 시 초기화됩니다.");
+  return true;
+}
+function trackOrderControls(card,t,index){
+  const row=el("div",undefined,"tracking-card-head");
+  const title=el("h3",t.label),controls=el("div",undefined,"tracking-order-controls");
+  const grip=el("span","⠿ 드래그","tracking-grip");grip.draggable=tracks.length>1&&!trackingBusy;
+  grip.title="드래그하여 카드 순서 변경";grip.setAttribute("aria-label",t.label+" 순서 변경 손잡이");
+  grip.ondragstart=e=>{
+    if(trackingBusy||tracks.length<2){e.preventDefault();return;}
+    dragTrackId=t.id;card.dataset.dragging="true";
+    if(e.dataTransfer){e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",t.id);}
+  };
+  grip.ondragend=clearTrackDrag;
+  const dropAfter=e=>{const rect=card.getBoundingClientRect();return e.clientY>=rect.top+rect.height/2;};
+  card.ondragover=e=>{
+    if(!dragTrackId||dragTrackId===t.id||trackingBusy)return;
+    e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect="move";
+    for(const other of $("tracking-list").children)delete other.dataset.drop;
+    card.dataset.drop=dropAfter(e)?"after":"before";
+  };
+  card.ondragleave=e=>{if(!card.contains(e.relatedTarget))delete card.dataset.drop;};
+  card.ondrop=e=>{
+    if(!dragTrackId)return;
+    e.preventDefault();const id=dragTrackId,after=dropAfter(e);
+    clearTrackDrag();rearrangeTrack(id,t.id,after);
+  };
+  function moveButton(label,delta){
+    const b=el("button",label,"secondary tracking-move");b.type="button";
+    b.title=delta<0?"위로 이동":"아래로 이동";b.setAttribute("aria-label",t.label+" "+b.title);
+    b.dataset.move=delta<0?"up":"down";b.disabled=trackingBusy||index+delta<0||index+delta>=tracks.length;
+    b.onclick=()=>{
+      const neighbor=tracks[index+delta];if(!neighbor)return;
+      if(rearrangeTrack(t.id,neighbor.id,delta>0)){
+        const now=Array.from($("tracking-list").children).find(x=>x.dataset.trackId===t.id);
+        const same=now?.querySelector?.('[data-move="'+b.dataset.move+'"]');
+        const other=now?.querySelector?.('[data-move="'+(delta<0?"down":"up")+'"]');
+        (same&&!same.disabled?same:other)?.focus?.();
+      }
+    };return b;
+  }
+  controls.append(grip,moveButton("↑",-1),moveButton("↓",1));row.append(title,controls);
+  return row;
+}
 function trackingStatus(message,state="normal"){$("tracking-status").textContent=message;$("tracking-status").dataset.state=state;}
 function trackingControls(){
   const connected=!!catalog&&!!token&&!preview;
@@ -385,7 +455,7 @@ function setView(view){
   if(view==="research"){charts();compare();}
 }
 function clearTracks(){
-  tracks=[];trackingReady=false;select("tracking-preset",[{id:"",label:"API 연결 필요"}]);
+  clearTrackDrag();tracks=[];trackingReady=false;select("tracking-preset",[{id:"",label:"API 연결 필요"}]);
   $("tracking-cash").value="—";$("tracking-history-panel").hidden=true;$("tracking-history").replaceChildren();
   $("tracking-history-name").textContent="일별 기록";$("tracking-list").replaceChildren();
   trackingStatus("연구 API에 연결하세요.");trackingControls();
@@ -410,15 +480,15 @@ async function loadTracking(){
     const choices=catalog.strategies.map(s=>({id:s.id,label:(s.saved?"내 프리셋 · ":"기본 · ")+s.label}));
     select("tracking-preset",choices.length?choices:[{id:"",label:"전략이 없습니다"}],$("tracking-preset").value);
     $("tracking-start").max=catalog.latest;if(!$("tracking-start").value)$("tracking-start").value=catalog.latest;
-    tracks=(await api("/v1/tracking")).tracks;await trackingOptions();
+    tracks=applyTrackingOrder((await api("/v1/tracking")).tracks);await trackingOptions();
     trackingStatus(choices.length?"기본 또는 개인 프리셋과 시작일을 선택하세요.":"등록 가능한 전략이 없습니다.");
   });
 }
 const holdingText=h=>Object.entries(h||{}).map(([symbol,n])=>symbol+" "+String(n)+"주").join(" · ")||"없음";
 function renderTracks(){
-  const nodes=tracks.map(t=>{
-    const card=el("article",undefined,"tracking-card"),s=t.latest_snapshot;
-    card.append(el("h3",t.label),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
+  const nodes=tracks.map((t,index)=>{
+    const card=el("article",undefined,"tracking-card"),s=t.latest_snapshot;card.dataset.trackId=t.id;
+    card.append(trackOrderControls(card,t,index),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
     card.append(el("p",(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—")+(s?" · DB v"+s.data_version:"")));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
     const g=el("div",undefined,"tracking-grid");
@@ -438,7 +508,7 @@ function renderTracks(){
     action("삭제",async()=>{
       if(!window.confirm('"'+t.label+'" 추적과 일별 기록을 삭제할까요? 원본 프리셋은 유지됩니다.'))return;
       await api("/v1/tracking/"+t.id+"/delete",{confirm:true});
-      tracks=tracks.filter(x=>x.id!==t.id);
+      tracks=tracks.filter(x=>x.id!==t.id);rememberTrackingOrder();
       $("tracking-history-panel").hidden=true;$("tracking-history").replaceChildren();
       if(full?.tracking_id===t.id){full=null;active=null;$("report").hidden=true;$("empty").hidden=false;$("pin").disabled=true;$("print").disabled=true;}
       pins=pins.filter(x=>x.tracking_id!==t.id);compare();
@@ -457,7 +527,7 @@ $("tracking-form").onsubmit=e=>{e.preventDefault();if($("tracking-register").dis
   const b={preset_id:$("tracking-preset").value,start:$("tracking-start").value,source:$("tracking-source").value};
   if(!b.start)throw Error("추적 시작일을 입력하세요.");
   trackingStatus("선택한 파라미터로 초기 성과 계산 중…");
-  const r=await api("/v1/tracking",b);tracks.push(r);trackingStatus("추적 등록 완료 · "+r.last_session);
+  const r=await api("/v1/tracking",b);tracks.push(r);rememberTrackingOrder();trackingStatus("추적 등록 완료 · "+r.last_session);
 });};
 
 if(preview){const p=window.__QL_PREVIEW__;$("connection").textContent="비공개 오프라인 미리보기";showCatalog(p.catalog);$("connect").open=false;for(const e of document.querySelectorAll("aside input,aside select,aside textarea,aside button,#switch-editor input,#switch-editor select,#switch-editor button,#individual-editor input,#individual-editor button,#preset-panel input,#preset-panel button"))e.disabled=true;full=p.result;render(full);$("subtitle").textContent+=" · 실제 DB 실행 결과 (오프라인, 신규 실행은 API 필요)";setRunDisabled(true);}
