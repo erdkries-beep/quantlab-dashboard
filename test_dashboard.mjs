@@ -9,6 +9,9 @@ assert.match(html,/id="token" name="password" type="password" autocomplete="curr
 class Node{
   constructor(tag=""){this.tag=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this.dataset={};this.style={setProperty(){}};this.clientWidth=300;this.clientHeight=180;this.open=true;this.textContent="";}
   append(...children){this.children.push(...children);}
+  insertAdjacentElement(position,node){this.adjacent=node;return node;}
+  getBoundingClientRect(){return {top:0,height:100};}
+  contains(node){return this===node||this.children.some(x=>x instanceof Node&&x.contains(node));}
   replaceChildren(...children){this.children=children;if(this.tag==="select")this.value=children[0]?.value||"";}
   setAttribute(k,v){this[k]=String(v);}
   addEventListener(event, handler){this["on"+event]=handler;}
@@ -36,7 +39,7 @@ else if(endpoint.endsWith("/refresh"))data=trackStore[0];
 else if(endpoint.endsWith("/delete")){assert.equal(JSON.parse(init.body).confirm,true);data={id:trackStore[0].id,deleted:true};trackStore.shift();}
 else throw Error("Unexpected tracking endpoint");
 return {ok:true,status:200,json:async()=>data};}
-if(url.includes("/v1/presets/")&&url.endsWith("/delete")){assert.equal(JSON.parse(init.body).confirm,true);const id=url.split("/v1/presets/")[1].split("/")[0];presetStore=presetStore.filter(x=>x.id!==id);return {ok:true,status:200,json:async()=>({id,deleted:true})};}if(url.endsWith("/v1/presets")){const b=JSON.parse(init.body);const entry={id:"user_"+presetStore.length,label:b.name,saved:true,base_strategy:b.strategy,switch:b.strategy==="6t",params:b.regime?{...b.params,...b.regime}:b.params,cash:b.cash};presetStore.push(entry);return {ok:true,status:200,json:async()=>entry};}return {ok:true,status:200,json:async()=>url.endsWith("/v1/catalog")?catalog:{source_options:[{id:"auto",label:"자동 선택"}],period_options:[{id:"blackswan",last_day:3908,enabled:false}]}};},setTimeout});
+if(url.includes("/v1/presets/")&&url.endsWith("/delete")){assert.equal(JSON.parse(init.body).confirm,true);const id=url.split("/v1/presets/")[1].split("/")[0];presetStore=presetStore.filter(x=>x.id!==id);return {ok:true,status:200,json:async()=>({id,deleted:true})};}if(url.endsWith("/v1/presets")){const b=JSON.parse(init.body);const entry={id:"user_"+presetStore.length,label:b.name,saved:true,base_strategy:b.strategy,switch:b.strategy==="6t",params:b.regime?{...b.params,...b.regime}:b.params,cash:b.cash};presetStore.push(entry);return {ok:true,status:200,json:async()=>entry};}return {ok:true,status:200,json:async()=>url.endsWith("/v1/catalog")?catalog:{source_options:[{id:"auto",label:"자동 선택"}],period_options:[{id:"blackswan",last_day:3908,enabled:false}]}};},setTimeout,setInterval:()=>0});
 vm.runInContext(app,ctx);
 await new Promise(r=>setImmediate(r));
 $("endpoint").value=base;$("token").value=mockToken;
@@ -94,6 +97,7 @@ assert.equal($("tracking-start").value,"2026-12-04");assert.equal($("tracking-re
 assert.equal($("tracking-cash").value,"$10,000.00");
 await $("tracking-form").onsubmit({preventDefault(){}});
 assert.equal(trackStore.length,1);assert.match($("tracking-status").textContent,/추적 등록 완료/);
+const seedTrack=structuredClone(trackStore[0]);
 const actions=()=>$("tracking-list").children[0].children.at(-1).children;
 const metric=(label)=>$("tracking-list").children[0].children.find(x=>x.className==="tracking-grid").children.find(x=>x.children[0].textContent===label)?.children[1].textContent;
 assert.equal(metric("CAGR (연복리)"),"+37.42%");
@@ -120,5 +124,33 @@ ctx.window.confirm=()=>false;await $("delete-preset").onclick();assert.equal(pre
 ctx.window.confirm=()=>true;await $("delete-preset").onclick();assert.equal(presetStore.length,0);assert.equal($("delete-preset").disabled,true);
 $("nav-tracking").onclick();await new Promise(r=>setImmediate(r));
 assert.equal($("tracking-preset").children.length,4);assert.equal($("tracking-register").disabled,false);
+// Reorder three real rendered mock cards using drag, then the accessible move button.
+trackStore.push(...["a","b","c"].map(id=>({...seedTrack,id,label:"Track "+id})));
+await $("tracking-reload").onclick();
+const ids=()=>$("tracking-list").children.map(x=>x.dataset.trackId);
+const controls=(id)=>$("tracking-list").children.find(x=>x.dataset.trackId===id).children[0].children[1].children;
+assert.deepEqual(ids(),["a","b","c"]);
+assert.equal(controls("a")[1].disabled,true);
+assert.equal(controls("c")[2].disabled,true);
+const before=requests.length,dt={setData(k,v){this.value=v;}};
+controls("c")[0].ondragstart({dataTransfer:dt,preventDefault(){}});
+assert.equal(dt.value,"c");
+const target=$("tracking-list").children[0];
+target.ondragover({dataTransfer:dt,clientY:10,preventDefault(){}});
+assert.equal(target.dataset.drop,"before");
+target.ondrop({clientY:10,preventDefault(){}});
+assert.deepEqual(ids(),["c","a","b"]);
+assert.equal(requests.length,before);
+const orderKey="quantlab.track-order.v1:"+base;
+assert.equal(prefs.get(orderKey),'["c","a","b"]');
+await $("tracking-reload").onclick();assert.deepEqual(ids(),["c","a","b"]);
+controls("c")[2].onclick();assert.deepEqual(ids(),["a","c","b"]);
+assert.equal(prefs.get(orderKey),'["a","c","b"]');
+// Newly registered cards append at the bottom; removed cards cannot reappear.
+trackStore.push({...seedTrack,id:"d",label:"Track d"});trackStore.splice(1,1);
+await $("tracking-reload").onclick();assert.deepEqual(ids(),["a","c","d"]);
+assert.deepEqual(trackStore.map(t=>t.id),["a","c","d"]);
 $("disconnect").onclick();assert.equal($("tracking-history-panel").hidden,true);assert.equal($("tracking-list").children.length,0);
+assert.equal(prefs.get(orderKey),'["a","c","b"]');
+console.log("PASS: drag/drop and arrow ordering, local persistence/reload, new/deleted tracks, no server mutation");
 console.log("PASS: all presets, track registration/history/report/refresh/pause, independent confirmed deletions, disconnect");
