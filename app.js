@@ -227,6 +227,7 @@ function credentialAvailable(){return !!(window.PasswordCredential&&navigator.cr
 async function login(credential=null){
   const button=$("login");if(button.disabled||runBusy||saveBusy||trackingBusy||historyBusy)return;button.disabled=true;$("disconnect").disabled=true;
   loginStatus("서버 연결 확인 중…","pending");
+  clearTracks();
   try{
     try{base=readEndpoint(credential?.id??$("endpoint").value);}catch{throw Error("HTTPS API 주소를 /quantlab-api까지 입력하세요.");}
     token=readToken(credential?.password??$("token").value);let c;
@@ -383,8 +384,77 @@ $("pin").onclick=()=>{if(pins.some(r=>r.id===active.id&&r.range.start===active.r
 $("filter").onclick=async()=>{if(!full||full.tracking_id||full.archived_ledger)return;try{let q=new URLSearchParams({start:$("viewstart").value,end:$("viewend").value});const r=await api("/v1/runs/"+full.id+"/report?"+q);render({...r,stored_id:full.stored_id,saved_preset_id:full.saved_preset_id,source_strategy_id:full.source_strategy_id,label:full.label,customized:full.customized,config:{...r.config,source_sheet:full.config.source_sheet}});}catch(e){status(e.message);}};$("reset").onclick=()=>render(full);$("scale").onchange=charts;$("theme").onchange=()=>{document.documentElement.style.setProperty("--positive",$("theme").value==="global"?"#258b5b":"#c43e49");document.documentElement.style.setProperty("--negative",$("theme").value==="global"?"#c43e49":"#326da9");heat();};$("print").onclick=()=>window.print();window.addEventListener("resize",()=>{charts();compare();});
 function csv(name,data){if(!data.length)return;const keys=Object.keys(data[0]),esc=x=>{let s=x==null?"":String(x);if(/^[=+@]/.test(s)||s.startsWith("-")&&!Number.isFinite(Number(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};let b=new Blob(["\uFEFF"+[keys.join(","),...data.map(r=>keys.map(k=>esc(r[k])).join(","))].join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(b),a=el("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $("monthcsv").onclick=()=>csv("quantlab-months.csv",active.months);$("yearcsv").onclick=()=>csv("quantlab-years.csv",active.years);$("tradecsv").onclick=()=>csv("quantlab-executions.csv",active.trades);
-// Private daily tracking. Performance records stay on the API; only display order is local.
+// Private daily tracking. Performance records and tags stay on the API; only display order is local.
 let trackingView="research",trackingBusy=false,trackingReady=false,tracks=[],dragTrackId=null,openTrackHistory=null;
+let trackTags=new Map(),tagsReady=false,tagFilter=null,tagEditor=null;
+const tagsFor=id=>trackTags.get(id)||[];
+function parseTrackTags(value){
+  const tags=[...new Set(value.trim().split(/[\s,]+/u).filter(Boolean).map(x=>x.replace(/^#/,"").normalize("NFC")))];
+  if(tags.length>12||tags.some(t=>Array.from(t).length>32||! /^[\p{L}\p{N}_-]+$/u.test(t)))throw Error("해시태그는 최대 12개, 각 1~32자의 문자·숫자·하이픈·밑줄로 입력하세요.");
+  return tags;
+}
+function visibleTracks(){
+  if(!tagsReady||tagFilter===null)return tracks;
+  return tracks.filter(t=>tagFilter===""?!tagsFor(t.id).length:tagsFor(t.id).includes(tagFilter));
+}
+function chooseTag(tag){
+  if(trackingBusy)return;
+  tagFilter=tag;tagEditor=null;clearTrackDrag();renderTracks();
+}
+function renderTagNav(){
+  const nav=$("tracking-tag-filters");nav.replaceChildren();
+  const counts=new Map();let untagged=0;
+  for(const t of tracks){
+    const tags=tagsFor(t.id);
+    if(!tags.length)untagged++;
+    for(const tag of tags)counts.set(tag,(counts.get(tag)||0)+1);
+  }
+  if(!tagsReady||tagFilter!==null&&tagFilter!==""&&!counts.has(tagFilter))tagFilter=null;
+  function item(tag,label,count){
+    const b=el("button",undefined,"tag-filter");b.type="button";b.dataset.tagFilter=tag===null?"all":tag===""?"untagged":"tag:"+tag;
+    b.setAttribute("aria-pressed",String(tagFilter===tag));b.disabled=trackingBusy;
+    b.append(el("span",label),el("span",String(count),"tag-count"));b.onclick=()=>chooseTag(tag);nav.append(b);
+  }
+  item(null,"전체 추적",tracks.length);
+  if(tagsReady){
+    item("","미분류",untagged);
+    for(const [tag,count] of [...counts.entries()].sort((a,b)=>a[0].localeCompare(b[0],"ko")))item(tag,"#"+tag,count);
+  }
+  $("tracking-tags-note").textContent=tagsReady?"태그는 서버에 저장됩니다.":token?"태그를 사용할 수 없습니다. 서버 업데이트 또는 목록 새로고침이 필요합니다.":"API 연결 후 태그를 관리하세요.";
+}
+async function loadTrackTags(){
+  tagsReady=false;trackTags=new Map();
+  try{
+    const r=await api("/v1/tracking-tags");
+    if(!r?.tags||typeof r.tags!=="object"||Array.isArray(r.tags))throw Error("태그 응답 확인");
+    trackTags=new Map(Object.entries(r.tags).filter(([id,v])=>tracks.some(t=>t.id===id)&&Array.isArray(v)&&v.every(x=>typeof x==="string")));
+    tagsReady=true;
+  }catch{tagFilter=null;tagEditor=null;}
+}
+async function saveTrackTags(id,tags){
+  const r=await api("/v1/tracking-tags/"+id,{tags});
+  if(r.id!==id||!Array.isArray(r.tags))throw Error("해시태그 저장 응답을 확인하세요.");
+  if(r.tags.length)trackTags.set(id,r.tags);else trackTags.delete(id);
+}
+function renderTrackTags(card,t){
+  if(!tagsReady)return;
+  const row=el("div",undefined,"tracking-tag-row");
+  for(const tag of tagsFor(t.id)){
+    const chip=el("button","#"+tag,"tracking-tag-chip");chip.type="button";chip.disabled=trackingBusy;chip.onclick=()=>chooseTag(tag);row.append(chip);
+  }
+  if(!tagsFor(t.id).length)row.append(el("span","미분류","hint"));
+  const edit=el("button",tagEditor?.id===t.id?"태그 편집 닫기":"태그 편집","secondary tracking-tag-edit");
+  edit.type="button";edit.disabled=trackingBusy;edit.setAttribute("aria-expanded",String(tagEditor?.id===t.id));
+  edit.onclick=()=>{tagEditor=tagEditor?.id===t.id?null:{id:t.id,value:tagsFor(t.id).map(x=>"#"+x).join(" ")};renderTracks();};
+  row.append(edit);card.append(row);
+  if(tagEditor?.id!==t.id)return;
+  const editor=el("form",undefined,"tracking-tag-editor"),input=el("input"),save=el("button","저장"),cancel=el("button","취소","secondary");
+  input.type="text";input.maxLength=500;input.value=tagEditor.value;input.placeholder="#실전 #장기검증";input.setAttribute("aria-label",t.label+" 해시태그");
+  input.disabled=save.disabled=cancel.disabled=trackingBusy;input.oninput=()=>{if(tagEditor?.id===t.id)tagEditor.value=input.value;};
+  save.type="submit";cancel.type="button";cancel.onclick=()=>{tagEditor=null;renderTracks();};
+  editor.onsubmit=e=>{e.preventDefault();return trackingTask(async()=>{await saveTrackTags(t.id,parseTrackTags(input.value));tagEditor=null;trackingStatus("해시태그를 서버에 저장했습니다. · "+t.label);});};
+  editor.append(input,save,cancel);card.append(editor);
+}
 const trackOrderKey=()=>"quantlab.track-order.v1:"+base;
 function applyTrackingOrder(rows){
   try{
@@ -403,10 +473,12 @@ function clearTrackDrag(){
 }
 function rearrangeTrack(id,targetId,after){
   if(trackingBusy||!token||id===targetId)return false;
-  const source=tracks.find(t=>t.id===id);
-  if(!source||!tracks.some(t=>t.id===targetId))return false;
-  const next=tracks.filter(t=>t.id!==id);
-  next.splice(next.findIndex(t=>t.id===targetId)+(after?1:0),0,source);
+  const visible=visibleTracks(),source=visible.find(t=>t.id===id);
+  if(!source||!visible.some(t=>t.id===targetId))return false;
+  const ordered=visible.filter(t=>t.id!==id);
+  ordered.splice(ordered.findIndex(t=>t.id===targetId)+(after?1:0),0,source);
+  const showing=new Set(visible.map(t=>t.id));let i=0;
+  const next=tracks.map(t=>showing.has(t.id)?ordered[i++]:t);
   if(next.every((t,i)=>t.id===tracks[i].id))return false;
   tracks=next;
   const saved=rememberTrackingOrder();
@@ -414,13 +486,13 @@ function rearrangeTrack(id,targetId,after){
   trackingStatus(saved?"추적 카드 순서를 저장했습니다.":"순서를 변경했습니다. 브라우저 저장을 사용할 수 없어 새로고침 시 초기화됩니다.");
   return true;
 }
-function trackOrderControls(card,t,index){
+function trackOrderControls(card,t,index,visible){
   const row=el("div",undefined,"tracking-card-head");
   const title=el("h3",t.label),controls=el("div",undefined,"tracking-order-controls");
-  const grip=el("span","⠿ 드래그","tracking-grip");grip.draggable=tracks.length>1&&!trackingBusy;
+  const grip=el("span","⠿ 드래그","tracking-grip");grip.draggable=visible.length>1&&!trackingBusy;
   grip.title="드래그하여 카드 순서 변경";grip.setAttribute("aria-label",t.label+" 순서 변경 손잡이");
   grip.ondragstart=e=>{
-    if(trackingBusy||tracks.length<2){e.preventDefault();return;}
+    if(trackingBusy||visible.length<2){e.preventDefault();return;}
     dragTrackId=t.id;card.dataset.dragging="true";
     if(e.dataTransfer){e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",t.id);}
   };
@@ -441,9 +513,9 @@ function trackOrderControls(card,t,index){
   function moveButton(label,delta){
     const b=el("button",label,"secondary tracking-move");b.type="button";
     b.title=delta<0?"위로 이동":"아래로 이동";b.setAttribute("aria-label",t.label+" "+b.title);
-    b.dataset.move=delta<0?"up":"down";b.disabled=trackingBusy||index+delta<0||index+delta>=tracks.length;
+    b.dataset.move=delta<0?"up":"down";b.disabled=trackingBusy||index+delta<0||index+delta>=visible.length;
     b.onclick=()=>{
-      const neighbor=tracks[index+delta];if(!neighbor)return;
+      const neighbor=visible[index+delta];if(!neighbor)return;
       if(rearrangeTrack(t.id,neighbor.id,delta>0)){
         const now=Array.from($("tracking-list").children).find(x=>x.dataset.trackId===t.id);
         const same=now?.querySelector?.('[data-move="'+b.dataset.move+'"]');
@@ -462,16 +534,17 @@ function trackingControls(){
   $("tracking-source").disabled=!connected||trackingBusy||!trackingReady;
   $("tracking-register").disabled=!connected||trackingBusy||!trackingReady||!$("tracking-preset").value||runBusy||saveBusy;
   $("tracking-reload").disabled=trackingBusy;
+  $("tracking-tags-input").disabled=!connected||trackingBusy||!tagsReady;
 }
 function setView(view){
-  trackingView=view;document.documentElement.dataset.view=view;$("tracking-panel").hidden=view!=="tracking";
+  trackingView=view;document.documentElement.dataset.view=view;$("tracking-panel").hidden=view!=="tracking";$("tracking-tags-nav").hidden=view!=="tracking";
   for(const [id,v] of [["nav-research","research"],["nav-tracking","tracking"]]){$(id).className="nav-tab"+(view===v?" active":"");$(id).setAttribute("aria-pressed",String(view===v));}
   if(view==="research"){charts();compare();}
 }
 function clearTracks(){
-  clearTrackDrag();tracks=[];trackingReady=false;select("tracking-preset",[{id:"",label:"API 연결 필요"}]);
+  clearTrackDrag();tracks=[];trackingReady=false;trackTags=new Map();tagsReady=false;tagFilter=null;tagEditor=null;$("tracking-tags-input").value="";select("tracking-preset",[{id:"",label:"API 연결 필요"}]);
   $("tracking-cash").value="—";openTrackHistory=null;$("tracking-list").replaceChildren();
-  trackingStatus("연구 API에 연결하세요.");trackingControls();
+  trackingStatus("연구 API에 연결하세요.");trackingControls();renderTagNav();
 }
 async function trackingOptions(){
   trackingReady=false;
@@ -493,7 +566,7 @@ async function loadTracking(){
     const choices=catalog.strategies.map(s=>({id:s.id,label:(s.saved?"내 프리셋 · ":"기본 · ")+s.label}));
     select("tracking-preset",choices.length?choices:[{id:"",label:"전략이 없습니다"}],$("tracking-preset").value);
     $("tracking-start").max=catalog.latest;if(!$("tracking-start").value)$("tracking-start").value=catalog.latest;
-    tracks=applyTrackingOrder((await api("/v1/tracking")).tracks);await trackingOptions();
+    tracks=applyTrackingOrder((await api("/v1/tracking")).tracks);await loadTrackTags();await trackingOptions();
     trackingStatus(choices.length?"기본 또는 개인 프리셋과 시작일을 선택하세요.":"등록 가능한 전략이 없습니다.");
   });
 }
@@ -511,9 +584,13 @@ function renderTrackHistory(card,t){
 }
 function renderTracks(){
   if(openTrackHistory&&!tracks.some(t=>t.id===openTrackHistory.id))openTrackHistory=null;
-  const nodes=tracks.map((t,index)=>{
+  renderTagNav();
+  const visible=visibleTracks();
+  if(tagEditor&&!visible.some(t=>t.id===tagEditor.id))tagEditor=null;
+  const nodes=visible.map((t,index)=>{
     const card=el("article",undefined,"tracking-card"),s=t.latest_snapshot;card.dataset.trackId=t.id;
-    card.append(trackOrderControls(card,t,index),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
+    card.append(trackOrderControls(card,t,index,visible),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
+    renderTrackTags(card,t);
     card.append(el("p",(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—")+(s?" · DB v"+s.data_version:"")));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
     const g=el("div",undefined,"tracking-grid");
@@ -536,7 +613,7 @@ function renderTracks(){
     action("삭제",async()=>{
       if(!window.confirm('"'+t.label+'" 추적과 일별 기록을 삭제할까요? 원본 프리셋은 유지됩니다.'))return;
       await api("/v1/tracking/"+t.id+"/delete",{confirm:true});
-      tracks=tracks.filter(x=>x.id!==t.id);rememberTrackingOrder();
+      tracks=tracks.filter(x=>x.id!==t.id);trackTags.delete(t.id);rememberTrackingOrder();
       if(openTrackHistory?.id===t.id)openTrackHistory=null;
       if(full?.tracking_id===t.id){full=null;active=null;$("report").hidden=true;$("empty").hidden=false;$("pin").disabled=true;$("print").disabled=true;}
       pins=pins.filter(x=>x.tracking_id!==t.id);compare();
@@ -544,7 +621,7 @@ function renderTracks(){
     });actions.children[actions.children.length-1].className="secondary danger";
     card.append(actions);if(historyOpen)renderTrackHistory(card,t);return card;
   });
-  $("tracking-list").replaceChildren(...(nodes.length?nodes:[el("p","등록된 추적 전략이 없습니다.","hint")]));
+  $("tracking-list").replaceChildren(...(nodes.length?nodes:[el("p",tracks.length?"이 태그에 해당하는 추적 카드가 없습니다.":"등록된 추적 전략이 없습니다.","hint")]));
 }
 $("nav-research").onclick=()=>setView("research");
 $("nav-tracking").onclick=()=>{setView("tracking");void loadTracking();};
@@ -553,8 +630,13 @@ $("tracking-preset").onchange=()=>trackingTask(trackingOptions);
 $("tracking-form").onsubmit=e=>{e.preventDefault();if($("tracking-register").disabled)return;return trackingTask(async()=>{
   const b={preset_id:$("tracking-preset").value,start:$("tracking-start").value,source:$("tracking-source").value};
   if(!b.start)throw Error("추적 시작일을 입력하세요.");
+  const tags=tagsReady?parseTrackTags($("tracking-tags-input").value):[];
   trackingStatus("선택한 파라미터로 초기 성과 계산 중…");
-  const r=await api("/v1/tracking",b);tracks.push(r);rememberTrackingOrder();trackingStatus("추적 등록 완료 · "+r.last_session);
+  const r=await api("/v1/tracking",b);tracks.push(r);rememberTrackingOrder();tagFilter=null;
+  if(tags.length){
+    try{await saveTrackTags(r.id,tags);}catch(e){tagEditor={id:r.id,value:$("tracking-tags-input").value};trackingStatus("추적은 등록됐지만 태그 저장 실패 · 카드에서 다시 저장하세요.", "error");return;}
+  }
+  $("tracking-tags-input").value="";trackingStatus("추적 등록 완료 · "+r.last_session);
 });};
 
 if(preview){const p=window.__QL_PREVIEW__;$("connection").textContent="비공개 오프라인 미리보기";showCatalog(p.catalog);$("connect").open=false;for(const e of document.querySelectorAll("aside input,aside select,aside textarea,aside button,#switch-editor input,#switch-editor select,#switch-editor button,#individual-editor input,#individual-editor button,#preset-panel input,#preset-panel button"))e.disabled=true;full=p.result;render(full);$("subtitle").textContent+=" · 실제 DB 실행 결과 (오프라인, 신규 실행은 API 필요)";setRunDisabled(true);}
