@@ -422,12 +422,138 @@ $("provenance").textContent="주가 데이터: "+c.dataset_id+" · 버전 "+c.da
 walk(c.data_provenance);const verifiedSource=verifiedStrategySource(r);if(verifiedSource){walk(verifiedSource.url,verifiedSource.label||"전략 검증 시트");authors.append(el("div",verifiedSource.note||"참고용 · 실행 설정은 저장값 사용","hint"));}else if(c.source_sheet)walk(c.source_sheet,r.customized?"참고 프리셋 원본 (사용자 편집)":"전략 원본");const qualities={};for(const s of r.series)for(const v of Object.values(s.annotation?.symbols||{}))if(v.quality&&v.quality!=="ok")qualities[v.quality]=(qualities[v.quality]||0)+1;$("metadata").textContent=JSON.stringify({config:c,quality_flags:qualities,run_id:r.id},null,2);$("notes").replaceChildren(...r.notes.map(x=>el("li",x)));charts();compare();
 }
 const NS="http://www.w3.org/2000/svg";function svg(tag,atts){const e=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(atts))e.setAttribute(k,v);return e;}
-let cursors=[];
-function plot(id,series,definitions,log=false,format=fmt){const box=$(id),W=Math.max(300,box.clientWidth),H=box.clientHeight||180,P=58,R=12,T=10,B=20,iw=W-P-R,ih=H-T-B;const n=series.length;const values=definitions.flatMap(d=>series.map(d.get)).filter(v=>v!=null&&Number.isFinite(v)&&(!log||v>0));if(!values.length){box.textContent="데이터 없음";return;}let min=Math.min(...values),max=Math.max(...values);if(min===max){min=log?min*.9:min-1;max=log?max*1.1:max+1;}const transform=v=>log?Math.log(v):v;const low=transform(min),high=transform(max);const x=i=>P+iw*i/Math.max(1,n-1),y=v=>T+ih*(1-(transform(v)-low)/(high-low));const g=svg("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":id});for(let i=0;i<=4;i++){let v=low+(high-low)*i/4,yy=T+ih*(1-i/4);g.append(svg("line",{x1:P,x2:W-R,y1:yy,y2:yy,stroke:"#e5eaf0"}));let t=svg("text",{x:P-5,y:yy+3,"text-anchor":"end"});t.textContent=format(log?Math.exp(v):v);g.append(t);}
-for(let i=0;i<=4;i++){const j=Math.round((n-1)*i/4);let t=svg("text",{x:x(j),y:H-4,"text-anchor":i===0?"start":i===4?"end":"middle"});t.textContent=active.range.fictional?"D"+(series[j].annotation?.scenario_day||j+1):series[j].session.slice(0,7);g.append(t);}
-for(const d of definitions){let path="",started=false;for(let i=0;i<n;i++){const v=d.get(series[i]);if(v==null||!Number.isFinite(v)||(log&&v<=0)){started=false;continue;}path+=(started?"L":"M")+x(i).toFixed(2)+" "+y(v).toFixed(2);started=true;}g.append(svg("path",{d:path,fill:"none",stroke:d.color,"stroke-width":d.width||1.5,"stroke-linejoin":"round"}));}
-const line=svg("line",{x1:P,x2:P,y1:T,y2:H-B,stroke:"#8ca0b6","stroke-dasharray":"3 3",visibility:"hidden"});g.append(line);box.replaceChildren(g);if(id!=="comparison"){cursors.push({line,x});g.addEventListener("pointermove",e=>{const rect=g.getBoundingClientRect(),i=Math.max(0,Math.min(n-1,Math.round(((e.clientX-rect.left)/rect.width*W-P)/iw*(n-1))));for(const {line,x} of cursors){line.setAttribute("x1",x(i));line.setAttribute("x2",x(i));line.setAttribute("visibility","visible");}let s=series[i];$("cursor").textContent=(active.range.fictional?"가상 D"+s.annotation?.scenario_day:s.session)+" · 자산 "+usd(s.equity)+" · DD "+pct(s.dd)+" · 미회복 "+s.underwater+"일";});g.addEventListener("pointerleave",()=>cursors.forEach(c=>c.line.setAttribute("visibility","hidden")));}}
-function charts(){if(!active)return;cursors=[];let r=active,mode=$("scale").value,log=mode==="log"&&r.series.every(s=>Number(s.equity)>0),norm=mode==="return";let b=Number(r.metrics.initial_equity);plot("equitychart",r.series,[{get:s=>norm?s.wealth-1:Number(s.equity),color:"#263a68",width:1.8},{get:s=>s.benchmark==null?null:norm?s.benchmark-1:s.benchmark*b,color:"#a5b5c8",width:1}],log,norm?v=>fmt(v*100,0)+"%":v=>Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:1}).format(v));plot("ddchart",r.series,[{get:s=>s.dd,color:"#326da9"}],false,v=>fmt(v*100,0)+"%");plot("underchart",r.series,[{get:s=>s.underwater,color:"#287d85"}],false,v=>fmt(v,0));}
+// The three report plots share a session index; the comparison plot is independent.
+let cursors=[],cursorIndex=-1,cursorSource=null;
+const chartNumber=v=>v==null||v===""||!Number.isFinite(Number(v))?null:Number(v);
+const chartReturn=v=>chartNumber(v)==null?null:Number(v)-1;
+function chartDate(s,i,r=active){
+  return r.range.fictional?"가상 D"+(s.annotation?.scenario_day??i+1):s.session;
+}
+function chartValue(id,value,cls=""){
+  const node=$(id);node.textContent=value;node.className=cls;
+}
+function drawCursorSummary(i,selected){
+  const r=active,s=r?.series[i];
+  $("cursor-date").textContent=s?chartDate(s,i,r):"—";
+  $("cursor-mode").textContent=selected?"선택한 거래일":"최신 거래일 · 차트에서 날짜 선택";
+  $("cursor").dataset.selected=selected?"true":"false";
+  const cumulative=chartReturn(s?.wealth),benchmark=chartReturn(s?.benchmark),daily=chartNumber(s?.return),dd=chartNumber(s?.dd);
+  chartValue("cursor-equity",usd(chartNumber(s?.equity)));
+  chartValue("cursor-return",pct(cumulative),tone(cumulative));
+  chartValue("cursor-daily",pct(daily),tone(daily));
+  chartValue("cursor-benchmark",pct(benchmark),tone(benchmark));
+  chartValue("cursor-dd",pct(dd),tone(dd));
+  chartValue("cursor-underwater",days(chartNumber(s?.underwater)));
+  chartValue("cursor-cash",usd(chartNumber(s?.cash)));
+}
+function clearChartCursor(){
+  cursorIndex=-1;cursorSource=null;
+  for(const c of cursors){
+    c.line.setAttribute("visibility","hidden");
+    for(const {dot} of c.points)dot.setAttribute("visibility","hidden");
+    c.tip.hidden=true;
+  }
+  drawCursorSummary((active?.series.length||0)-1,false);
+}
+function setChartCursor(i,source){
+  const s=active?.series[i];if(!s||!cursors.includes(source))return;
+  if(i===cursorIndex&&source===cursorSource)return;
+  const changed=i!==cursorIndex;
+  cursorIndex=i;cursorSource=source;
+  if(changed)drawCursorSummary(i,true);
+  for(const c of cursors){
+    if(changed){
+      const xx=c.x(i);
+      for(const attr of ["x1","x2"])c.line.setAttribute(attr,xx);
+      c.line.setAttribute("visibility","visible");
+      for(const {dot,d} of c.points){
+        const v=d.get(s);
+        if(!c.valid(v)){dot.setAttribute("visibility","hidden");continue;}
+        dot.setAttribute("cx",xx);dot.setAttribute("cy",c.y(v));dot.setAttribute("visibility","visible");
+      }
+    }
+    c.tip.hidden=c!==source;
+  }
+  source.tipDate.textContent=chartDate(s,i);
+  for(const {d,value} of source.tipRows)value.textContent=d.tooltip(d.get(s));
+  const xx=source.x(i);
+  const width=source.tip.offsetWidth||0;
+  const left=xx<source.W/2?xx+8:xx-width-8;
+  source.tip.style.left=Math.max(4,Math.min(source.W-width-4,left))+"px";
+}
+function plot(id,series,definitions,log=false,format=fmt){
+  const box=$(id),W=Math.max(120,box.clientWidth),H=box.clientHeight||180,P=58,R=12,T=10,B=20,iw=W-P-R,ih=H-T-B;
+  const n=series.length,r=id==="comparison"?pins[0]:active,valid=v=>v!=null&&Number.isFinite(v)&&(!log||v>0);
+  let min=Infinity,max=-Infinity;
+  for(const d of definitions)for(const s of series){const v=d.get(s);if(valid(v)){min=Math.min(min,v);max=Math.max(max,v);}}
+  if(!n||!Number.isFinite(min)){box.replaceChildren(el("p","데이터 없음","hint"));return;}
+  if(min===max){min=log?min*.9:min-1;max=log?max*1.1:max+1;}
+  const transform=v=>log?Math.log(v):v,low=transform(min),high=transform(max);
+  const x=i=>P+iw*i/Math.max(1,n-1),y=v=>T+ih*(1-(transform(v)-low)/(high-low));
+  const g=svg("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":id});
+  for(let i=0;i<=4;i++){
+    const v=low+(high-low)*i/4,yy=T+ih*(1-i/4);
+    g.append(svg("line",{x1:P,x2:W-R,y1:yy,y2:yy,stroke:"#e5eaf0"}));
+    const t=svg("text",{x:P-5,y:yy+3,"text-anchor":"end"});t.textContent=format(log?Math.exp(v):v);g.append(t);
+  }
+  for(let i=0;i<=4;i++){
+    const j=Math.round((n-1)*i/4);
+    if(n<5&&i>0&&j===Math.round((n-1)*(i-1)/4))continue;
+    const t=svg("text",{x:x(j),y:H-4,"text-anchor":i===0?"start":i===4?"end":"middle"});
+    t.textContent=r.range.fictional?"D"+(series[j].annotation?.scenario_day??j+1):series[j].session.slice(0,7);g.append(t);
+  }
+  for(const d of definitions){
+    let path="",started=false;
+    for(let i=0;i<n;i++){
+      const v=d.get(series[i]);if(!valid(v)){started=false;continue;}
+      path+=(started?"L":"M")+x(i).toFixed(2)+" "+y(v).toFixed(2);started=true;
+    }
+    g.append(svg("path",{d:path,fill:"none",stroke:d.color,"stroke-width":d.width||1.5,"stroke-linejoin":"round"}));
+  }
+  box.replaceChildren(g);
+  if(id==="comparison")return;
+  const line=svg("line",{x1:P,x2:P,y1:T,y2:H-B,stroke:"#637f9d","stroke-dasharray":"3 3",visibility:"hidden","pointer-events":"none"});g.append(line);
+  const points=definitions.map(d=>{
+    const dot=svg("circle",{r:3.5,fill:d.color,stroke:"#fff","stroke-width":1.5,visibility:"hidden","pointer-events":"none"});g.append(dot);return {dot,d};
+  });
+  const tip=el("div",undefined,"chart-tooltip"),tipDate=el("strong",undefined,"chart-tooltip-date");
+  tip.hidden=true;tip.setAttribute("aria-hidden","true");tip.append(tipDate);
+  const tipRows=definitions.map(d=>{
+    const row=el("div",undefined,"chart-tooltip-row"),label=el("span",d.label),value=el("b");
+    row.append(label,value);tip.append(row);return {d,value};
+  });
+  box.append(tip);
+  const c={line,points,tip,tipDate,tipRows,x,y,valid,W};cursors.push(c);
+  g.setAttribute("tabindex","0");g.setAttribute("aria-label",definitions.map(d=>d.label).join(" 및 ")+" 차트 · 좌우 방향키로 거래일 선택");
+  g.setAttribute("class","interactive-chart");
+  function pointer(e){
+    const rect=g.getBoundingClientRect();if(!rect.width)return;
+    const i=Math.max(0,Math.min(n-1,Math.round(((e.clientX-rect.left)/rect.width*W-P)/iw*(n-1))));
+    setChartCursor(i,c);
+  }
+  g.addEventListener("pointermove",pointer);
+  g.addEventListener("pointerdown",pointer);
+  for(const event of ["pointerleave","pointercancel","blur"])g.addEventListener(event,()=>{if(cursorSource===c)clearChartCursor();});
+  g.addEventListener("focus",()=>{if(cursorIndex<0)setChartCursor(n-1,c);});
+  g.addEventListener("keydown",e=>{
+    if(e.key==="Escape"){clearChartCursor();return;}
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();
+    const current=cursorIndex<0?n-1:cursorIndex,i=e.key==="Home"?0:e.key==="End"?n-1:Math.max(0,Math.min(n-1,current+(e.key==="ArrowLeft"?-1:1)));
+    setChartCursor(i,c);
+  });
+}
+function charts(){
+  if(!active)return;
+  cursors=[];cursorIndex=-1;cursorSource=null;
+  const r=active,mode=$("scale").value,log=mode==="log"&&r.series.every(s=>Number(s.equity)>0),norm=mode==="return",b=Number(r.metrics.initial_equity);
+  const equityDefinitions=[{label:norm?"전략 누적 수익률":"전략 자산",get:s=>norm?chartReturn(s.wealth):chartNumber(s.equity),color:"#263a68",width:1.8,tooltip:norm?pct:usd}];
+  if(r.config.spec.benchmark)equityDefinitions.push({label:"기준 종목 "+(norm?"수익률":"환산 자산"),get:s=>chartNumber(s.benchmark)==null?null:norm?chartReturn(s.benchmark):s.benchmark*b,color:"#a5b5c8",width:1,tooltip:norm?pct:usd});
+  plot("equitychart",r.series,equityDefinitions,log,norm?v=>fmt(v*100,0)+"%":v=>Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:1}).format(v));
+  plot("ddchart",r.series,[{label:"고점 대비 낙폭",get:s=>chartNumber(s.dd),color:"#326da9",tooltip:pct}],false,v=>fmt(v*100,0)+"%");
+  plot("underchart",r.series,[{label:"고점 미회복",get:s=>chartNumber(s.underwater),color:"#287d85",tooltip:days}],false,v=>fmt(v,0));
+  clearChartCursor();
+}
 function compare(){if(!pins.length){$("comparison").replaceChildren();$("comparetable").replaceChildren();return;}const colors=["#263a68","#bf5a38","#287d85","#8359aa"];const series=pins[0].series;const defs=pins.map((r,i)=>{const map=new Map(r.series.map(s=>[s.session,s.wealth-1]));return {get:s=>map.get(s.session),color:colors[i]};});$("comparison").style.height="205px";plot("comparison",series,defs,false,v=>fmt(v*100,0)+"%");table("comparetable",["전략","수익률","CAGR","MDD","Sharpe","기말 자산"],pins.map((r,i)=>[el("span",(i+1)+". "+(r.label||r.config.spec.strategy)),pct(r.metrics.total_return),pct(r.metrics.cagr),pct(r.metrics.mdd),fmt(r.metrics.sharpe),usd(r.metrics.final_equity)]));}
 $("pin").onclick=()=>{if(pins.some(r=>r.id===active.id&&r.range.start===active.range.start&&r.range.end===active.range.end)){status("이미 비교에 추가되었습니다.");return;}if(pins.length>=4){status("비교는 최대 4개입니다.");return;}if(pins.length&&(pins[0].range.fictional!==active.range.fictional||Number(pins[0].metrics.initial_equity)!==Number(active.metrics.initial_equity)||pins[0].series.map(s=>s.session).join()!==active.series.map(s=>s.session).join())){status("비교는 동일 기간 및 시작 자산이어야 합니다.");return;}pins.push(active);compare();status("비교에 추가했습니다.");};$("clearpin").onclick=()=>{pins=[];compare();$("comparison").style.height="";};
 $("filter").onclick=async()=>{if(!full||full.tracking_id||full.archived_ledger)return;try{let q=new URLSearchParams({start:$("viewstart").value,end:$("viewend").value});const r=await api("/v1/runs/"+full.id+"/report?"+q);render({...r,stored_id:full.stored_id,saved_preset_id:full.saved_preset_id,source_strategy_id:full.source_strategy_id,label:full.label,customized:full.customized,config:{...r.config,source_sheet:full.config.source_sheet}});}catch(e){status(e.message);}};$("reset").onclick=()=>render(full);$("scale").onchange=charts;$("theme").onchange=()=>{document.documentElement.style.setProperty("--positive",$("theme").value==="global"?"#258b5b":"#c43e49");document.documentElement.style.setProperty("--negative",$("theme").value==="global"?"#c43e49":"#326da9");heat();};$("print").onclick=()=>window.print();window.addEventListener("resize",()=>{charts();compare();});
