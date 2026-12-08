@@ -72,6 +72,76 @@ assert.equal($("no-trade-warning").hidden,false);
 ctx.mockResult={...r,metrics:{...r.metrics,filled_orders:2,holding_sessions:1,final_equity:"11000",total_return:.1}};
 vm.runInContext("render(mockResult)",ctx);assert.equal($("no-trade-warning").hidden,true);
 assert.equal($("final").textContent,"$11,000.00");
+// All three chart cursors share the same full-resolution trading day, including local tooltips.
+const chartFixture={...r,series:[
+  {session:"2026-12-01",equity:"10100",wealth:1.01,benchmark:1.02,dd:0,underwater:0,cash:"500",return:.01},
+  {session:"2026-12-02",equity:"9090",wealth:.909,benchmark:.99,dd:-.1,underwater:1,cash:"1000",return:-.1},
+  {session:"2026-12-03",equity:"11000",wealth:1.1,benchmark:null,dd:0,underwater:0,cash:"1200",return:.210121}
+]};
+ctx.chartFixture=chartFixture;
+vm.runInContext("render(chartFixture)",ctx);
+const chartIds=["equitychart","ddchart","underchart"];
+const chartSvg=id=>$(id).children[0],chartTip=id=>$(id).children[1];
+const lines=id=>chartSvg(id).children.filter(n=>n.tag==="line"&&n["stroke-dasharray"]);
+const markers=id=>chartSvg(id).children.filter(n=>n.tag==="circle");
+const tipValues=id=>chartTip(id).children.slice(1).map(n=>n.children[1].textContent);
+function hoverChart(id,x){const g=chartSvg(id);g.getBoundingClientRect=()=>({left:100,width:600,top:0,height:360});g.onpointermove({clientX:100+2*x});}
+assert.equal($("cursor-date").textContent,"2026-12-03");
+assert.equal($("cursor-equity").textContent,"$11,000.00");
+assert.equal($("cursor-benchmark").textContent,"—");
+assert.equal($("cursor").dataset.selected,"false");
+hoverChart("ddchart",173);
+assert.equal($("cursor-date").textContent,"2026-12-02");
+assert.equal($("cursor-equity").textContent,"$9,090.00");
+assert.equal($("cursor-return").textContent,"-9.10%");
+assert.equal($("cursor-daily").textContent,"-10.00%");
+assert.equal($("cursor-benchmark").textContent,"-1.00%");
+assert.equal($("cursor-dd").textContent,"-10.00%");
+assert.equal($("cursor-underwater").textContent,"1일");
+assert.equal($("cursor-cash").textContent,"$1,000.00");
+assert.equal($("cursor").dataset.selected,"true");
+assert.equal($("cursor-dd").className,"loss");
+for(const id of chartIds){
+  assert.equal(lines(id)[0].visibility,"visible");assert.equal(lines(id)[0].x1,"173");
+  assert.equal(lines(id)[0].x1,lines(id)[0].x2);
+  assert.ok(markers(id).every(n=>n.visibility==="visible"&&n.cx==="173"));
+  assert.equal(chartTip(id).hidden,id!=="ddchart");
+}
+assert.deepEqual(tipValues("ddchart"),["-10.00%"]);
+hoverChart("underchart",173);
+assert.equal(chartTip("ddchart").hidden,true);assert.equal(chartTip("underchart").hidden,false);
+assert.deepEqual(tipValues("underchart"),["1일"]);
+chartSvg("ddchart").onpointerleave();assert.equal($("cursor-date").textContent,"2026-12-02");
+hoverChart("equitychart",288);
+assert.equal($("cursor-date").textContent,"2026-12-03");
+assert.deepEqual(tipValues("equitychart"),["$11,000.00","—"]);
+assert.equal(markers("equitychart")[1].visibility,"hidden");
+chartSvg("equitychart").onpointerleave();
+assert.equal($("cursor").dataset.selected,"false");
+for(const id of chartIds){assert.equal(chartTip(id).hidden,true);assert.equal(lines(id)[0].visibility,"hidden");}
+$("scale").value="return";vm.runInContext("charts()",ctx);hoverChart("equitychart",173);
+assert.deepEqual(tipValues("equitychart"),["-9.10%","-1.00%"]);
+chartSvg("equitychart").onkeydown({key:"Home",preventDefault(){}});
+assert.equal($("cursor-date").textContent,"2026-12-01");
+chartSvg("equitychart").onkeydown({key:"ArrowRight",preventDefault(){}});
+assert.equal($("cursor-date").textContent,"2026-12-02");
+chartSvg("equitychart").onkeydown({key:"Escape"});
+assert.equal($("cursor-date").textContent,"2026-12-03");
+ctx.chartFixture={...chartFixture,range:{...chartFixture.range,fictional:true},series:chartFixture.series.map((s,i)=>({...s,annotation:{scenario_day:120+i}}))};
+vm.runInContext("render(chartFixture)",ctx);hoverChart("underchart",173);
+assert.equal($("cursor-date").textContent,"가상 D121");
+assert.equal(chartTip("underchart").children[0].textContent,"가상 D121");
+ctx.chartFixture={...chartFixture,series:[chartFixture.series[0]]};
+vm.runInContext("render(chartFixture)",ctx);hoverChart("ddchart",288);
+assert.equal($("cursor-date").textContent,"2026-12-01");
+assert.equal(lines("ddchart")[0].x1,"58");
+ctx.chartFixture={...chartFixture,series:[]};
+vm.runInContext("render(chartFixture)",ctx);
+assert.equal($("cursor-date").textContent,"—");
+assert.equal($("cursor-equity").textContent,"—");
+assert.equal($("equitychart").children[0].textContent,"데이터 없음");
+$("scale").value="log";vm.runInContext("render(mockResult)",ctx);
+console.log("PASS: synchronized date cursor, chart-local tooltips/markers, cash and daily/cumulative returns, benchmark gaps, keyboard, scale, scenario date, one/zero sessions");
 $("disconnect").onclick();assert.equal($("connection").textContent,"미연결");assert.equal(prefs.get("quantlab.browser-credential-preference.v1"),"off");
 let n=requests.length;await vm.runInContext("restoreBrowserCredential()",ctx);assert.equal(requests.length,n);
 $("remember").checked=true;$("endpoint").value="";await vm.runInContext("restoreBrowserCredential()",ctx);
