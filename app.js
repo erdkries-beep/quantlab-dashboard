@@ -641,6 +641,7 @@ function renderTracks(){
     card.append(trackOrderControls(card,t,index,visible),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
     renderTrackTags(card,t);
     card.append(el("p",(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—")+(s?" · DB v"+s.data_version:"")));
+    if(t.status==="pending")card.append(el("p","최초 원장 계산 대기 · 서버에 등록됨 · 장기/복잡 전략은 PC 워커에서 한 번 계산", "hint"));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
     const g=el("div",undefined,"tracking-grid");
     for(const [label,value,color] of [["현재 자산",usd(s?.equity),""],["누적 수익률",pct(s?.total_return),tone(s?.total_return)],["CAGR (연복리)",pct(s?.cagr),tone(s?.cagr)],["MDD (최대 낙폭)",pct(s?.mdd),tone(s?.mdd)],["당일 수익률",pct(s?.daily_return),tone(s?.daily_return)]]){
@@ -657,7 +658,7 @@ function renderTracks(){
     },!s);
     historyButton.setAttribute("aria-expanded",String(historyOpen));
     if(historyOpen)historyButton.setAttribute("aria-controls","tracking-history-"+t.id);
-    action("지금 갱신",async()=>{const r=await api("/v1/tracking/"+t.id+"/refresh",{});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.status==="error"?r.error:"갱신 확인 · "+r.last_session,r.status==="error"?"error":"normal");},!t.enabled);
+    action("지금 갱신",async()=>{const r=await api("/v1/tracking/"+t.id+"/refresh",{});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.status==="pending"?"최초 원장 계산 대기 · 서버에 등록됨":r.status==="error"?r.error:"갱신 확인 · "+r.last_session,r.status==="error"?"error":"normal");},!t.enabled);
     action(t.enabled?"일시중지":"재개",async()=>{const r=await api("/v1/tracking/"+t.id+"/state",{enabled:!t.enabled});tracks=tracks.map(x=>x.id===r.id?r:x);trackingStatus(r.enabled?"자동 추적을 재개했습니다.":"자동 추적을 일시중지했습니다.");});
     action("삭제",async()=>{
       if(!window.confirm('"'+t.label+'" 추적과 일별 기록을 삭제할까요? 원본 프리셋은 유지됩니다.'))return;
@@ -672,6 +673,24 @@ function renderTracks(){
   });
   $("tracking-list").replaceChildren(...(nodes.length?nodes:[el("p",tracks.length?"이 태그에 해당하는 추적 카드가 없습니다.":"등록된 추적 전략이 없습니다.","hint")]));
 }
+let trackingPoll=false;
+async function pollTracking(){
+  if(!token||!catalog||preview||trackingView!=="tracking"||trackingBusy||trackingPoll||tagEditor||openTrackHistory||dragTrackId)return;
+  const currentToken=token,currentBase=base;
+  trackingPoll=true;
+  try{
+    const r=await api("/v1/tracking");
+    if(token!==currentToken||base!==currentBase||trackingBusy||trackingView!=="tracking"||tagEditor||openTrackHistory||dragTrackId)return;
+    const next=applyTrackingOrder(r.tracks);
+    if(JSON.stringify(next)!==JSON.stringify(tracks)){
+      const oldPending=tracks.some(t=>t.status==="pending");
+      tracks=next;renderTracks();
+      if(oldPending&&!tracks.some(t=>t.status==="pending"))trackingStatus(tracks.some(t=>t.status==="error")?"최초 원장 계산 결과를 확인하세요.":"추적 최초 원장 계산 완료");
+    }
+  }catch{/* Keep existing cards and allow normal manual reload. */}
+  finally{trackingPoll=false;}
+}
+setInterval(()=>void pollTracking(),15000);
 $("nav-research").onclick=()=>setView("research");
 $("nav-tracking").onclick=()=>{setView("tracking");void loadTracking();};
 $("tracking-reload").onclick=loadTracking;
@@ -685,7 +704,7 @@ $("tracking-form").onsubmit=e=>{e.preventDefault();if($("tracking-register").dis
   if(tags.length){
     try{await saveTrackTags(r.id,tags);}catch(e){tagEditor={id:r.id,value:$("tracking-tags-input").value};trackingStatus("추적은 등록됐지만 태그 저장 실패 · 카드에서 다시 저장하세요.", "error");return;}
   }
-  $("tracking-tags-input").value="";trackingStatus("추적 등록 완료 · "+r.last_session);
+  $("tracking-tags-input").value="";trackingStatus(r.status==="pending"?"추적 등록 완료 · 최초 원장 계산 대기 (브라우저를 닫아도 유지됩니다)":"추적 등록 완료 · "+r.last_session);
 });};
 
 if(preview){const p=window.__QL_PREVIEW__;$("connection").textContent="비공개 오프라인 미리보기";showCatalog(p.catalog);$("connect").open=false;for(const e of document.querySelectorAll("aside input,aside select,aside textarea,aside button,#switch-editor input,#switch-editor select,#switch-editor button,#individual-editor input,#individual-editor button,#preset-panel input,#preset-panel button"))e.disabled=true;full=p.result;render(full);$("subtitle").textContent+=" · 실제 DB 실행 결과 (오프라인, 신규 실행은 API 필요)";setRunDisabled(true);}
