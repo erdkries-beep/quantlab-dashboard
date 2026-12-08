@@ -266,3 +266,14 @@ await vm.runInContext("refreshMarketStatus(true)",ctx);
 assert.equal($("market-update").disabled,true);
 assert.match($("market-update-status").textContent,/설치/);
 console.log("PASS: authenticated manual market request, duplicate guard, result/polling, custom-date retention, error and legacy API fallback");
+
+// The initial calculation can be pending; closing the browser doesn't lose its registration.
+trackStore=[{id:"track_pending",preset_id:"6t",label:"Pending 6T",symbol:"SOXL",signal_symbol:"SOXX",start:"2026-12-03",source:"auto",cash:"10000",enabled:true,status:"pending",last_session:null,latest_snapshot:null}];
+vm.runInContext('catalog=marketCatalog;setView("tracking");tracks=[];tagFilter=null;tagEditor=null;openTrackHistory=null;trackingBusy=false',ctx);
+await vm.runInContext("pollTracking()",ctx);
+assert.ok(cardById("track_pending").children.some(x=>String(x.textContent).includes("최초 원장 계산 대기")));
+trackStore[0]={...trackStore[0],status:"ok",last_session:"2026-12-07",latest_snapshot:{session:"2026-12-07",data_version:59,equity:"10000",holdings:{},cash:"10000",sessions:2}};
+await vm.runInContext("pollTracking()",ctx);
+assert.match($("tracking-status").textContent,/최초 원장 계산 완료/);
+assert.ok(cardById("track_pending"));
+console.log("PASS: pending registration and asynchronous initial completion polling");
