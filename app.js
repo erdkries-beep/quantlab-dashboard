@@ -9,6 +9,55 @@ const status=t=>{$("status").textContent=t;$("editor-status").textContent=t;};
 function select(id,items,value){const s=$(id);s.replaceChildren(...items.map(o=>{let e=el("option",o.label);e.value=o.id;e.disabled=o.enabled===false;return e;}));if(value&&items.some(o=>o.id===value))s.value=value;}
 async function api(path,body){const r=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Authorization":"Bearer "+token,...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",referrerPolicy:"no-referrer",redirect:"error",credentials:"omit"});if(r.status===404||r.status===410){const e=Error("API 주소가 올바르지 않습니다. /quantlab-api까지 입력하세요.");e.httpStatus=r.status;throw e;}let data;try{data=await r.json();}catch{throw Error("API 응답을 확인하세요.");}if(!r.ok){const e=Error(typeof data.detail==="string"?data.detail:"요청을 확인하세요.");e.httpStatus=r.status;throw e;}return data;}
 
+let marketChecking=false,marketActive=false,marketSupported=false,marketLastCheck=0;
+function clearMarketStatus(){
+  marketActive=false;marketSupported=false;marketLastCheck=0;
+  $("market-update").disabled=true;$("market-update").textContent="최신 일봉 업데이트";
+  $("market-latest").textContent="—";$("market-coverage").textContent="API 연결 후 확인";
+  $("market-update-status").textContent="정기 수집 일정과 무관하게 서버에서 수집할 수 있습니다.";
+}
+function renderMarketStatus(s){
+  if(!s||!["idle","queued","running","succeeded","failed","busy"].includes(s.state))throw Error("일봉 갱신 API 응답 확인");
+  marketSupported=true;marketActive=["queued","running"].includes(s.state);
+  $("market-latest").textContent=s.latest||catalog?.latest||"—";
+  $("market-coverage").textContent=s.symbols?("최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+(s.verified_at_latest??"—")+"/"+s.at_latest+" · DB v"+s.data_version+(s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"")):"DB 상태 확인 필요";
+  const error=s.last_collection_error;
+  let message=marketActive?(s.stage||"대기")+" · 서버에서 실행 중":s.message||"수집 요청은 기존 정기 일정과 별개로 실행됩니다.";
+  if(error&&(s.state==="failed"||error.target>s.latest))message+=" · 최근 실패: "+error.symbol+" "+error.target+" · "+error.detail;
+  $("market-update-status").textContent=message;
+  $("market-update-status").dataset.state=s.state;
+  $("market-update").textContent=marketActive?"일봉 업데이트 중…":"최신 일봉 업데이트";
+  $("market-update").disabled=marketActive||!token;
+  // Advance dates only if they followed the previous latest session; keep custom
+  // research dates and parameters intact.
+  if(catalog&&s.latest){
+    const previous=catalog.latest;
+    if($("end").value===previous||!$("end").value)$("end").value=s.latest;
+    if($("tracking-start").value===previous||!$("tracking-start").value)$("tracking-start").value=s.latest;
+    $("tracking-start").max=s.latest;
+    catalog={...catalog,latest:s.latest,data_version:s.data_version};
+    $("connection").textContent="연결 · DB v"+s.data_version;
+  }
+}
+async function refreshMarketStatus(force=false,submit=false){
+  if(preview||!token||!catalog||marketChecking)return;
+  if(!force&&!marketActive&&Date.now()-marketLastCheck<60000)return;
+  const currentToken=token,currentBase=base;
+  marketChecking=true;marketLastCheck=Date.now();
+  if(submit){$("market-update").disabled=true;$("market-update-status").textContent="서버에 수집 요청 중…";}
+  try{
+    const s=await api("/v1/market-update",submit?{}:undefined);
+    if(token===currentToken&&base===currentBase)renderMarketStatus(s);
+  }catch(e){
+    if(token!==currentToken||base!==currentBase)return;
+    $("market-latest").textContent=catalog?.latest||"—";
+    if(e.httpStatus===404||e.httpStatus===410){marketSupported=false;marketActive=false;$("market-update").disabled=true;$("market-update-status").textContent="수동 일봉 갱신 서비스 설치가 필요합니다.";}
+    else{$("market-update-status").textContent=e.message;$("market-update").disabled=!marketSupported||marketActive;}
+  }finally{marketChecking=false;}
+}
+$("market-update").onclick=()=>{if(marketSupported&&!marketActive&&!marketChecking)void refreshMarketStatus(true,true);};
+setInterval(()=>refreshMarketStatus(),10000);
+
 let activeJobId=null;
 const pcOnly=el("input");pcOnly.type="checkbox";
 const pcLabel=el("label",undefined,"ql-pc-only");pcLabel.append(pcOnly,document.createTextNode("PC 전용"));pcLabel.title="선택하면 오라클에서 실행하지 않고 PC 워커를 기다립니다.";
@@ -235,13 +284,13 @@ async function login(credential=null){
     if(!Array.isArray(c.strategies)||!Array.isArray(c.symbols)||!Array.isArray(c.indicators))throw Error("API 주소의 응답이 올바르지 않습니다. /quantlab-api까지 확인하세요.");
     preview=false;openTrackHistory=null;strategySources={};
     try{const links=await api("/v1/strategy-sources");if(links?.sources&&typeof links.sources==="object")strategySources=links.sources;}catch{}
-    showCatalog(c);$("endpoint").value=base;$("token").value="";$("connection").textContent="연결 · DB v"+c.data_version;loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);
+    showCatalog(c);$("endpoint").value=base;$("token").value="";$("connection").textContent="연결 · DB v"+c.data_version;loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);clearMarketStatus();$("market-latest").textContent=c.latest||"—";void refreshMarketStatus(true);
     if(!credential&&$("remember").checked&&credentialAvailable()){
       // The browser password manager, never application storage, keeps the secret.
       try{await navigator.credentials.store(new PasswordCredential({id:base,password:token,name:"Like it Quant Lab"}));}catch{}
     }
   }catch(e){
-    token="";catalog=null;strategySources={};$("strategy").disabled=true;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;setRunDisabled(true);
+    token="";catalog=null;clearMarketStatus();strategySources={};$("strategy").disabled=true;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;setRunDisabled(true);
     loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connect").open=true;
     if(credential){$("token").value="";try{await navigator.credentials.preventSilentAccess();}catch{}}
   }finally{button.disabled=false;$("disconnect").disabled=false;if(trackingView==="tracking")void loadTracking();}
@@ -250,7 +299,7 @@ $("connect-form").onsubmit=e=>{e.preventDefault();writeRemember();void login();}
 $("remember").checked=readRemember();
 $("remember").onchange=()=>{writeRemember();if(!$("remember").checked&&navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});};
 $("disconnect").onclick=()=>{
-  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();token="";base="";catalog=null;strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
+  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();token="";base="";catalog=null;clearMarketStatus();strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
   $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
   $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;$("pin").disabled=true;$("print").disabled=true;
   $("connection").textContent="미연결";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
