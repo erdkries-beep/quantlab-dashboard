@@ -78,3 +78,5 @@ button.secondary.danger{color:#a12c38;border-color:#e3c6ca}button.secondary.dang
 .tracking-tag-editor{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
 .tracking-tag-editor input{flex:1;min-width:180px;margin:0}
 @media(max-width:740px){#tracking-tag-filters{display:flex;flex-direction:row;flex-wrap:wrap;gap:5px}.tag-filter{width:auto;max-width:100%;border-color:var(--line)}}
+
+.market-update-panel{padding:12px 16px;margin-bottom:16px}.market-update-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.market-update-head strong{font-size:14px}.market-update-head p{margin:3px 0}.market-update-panel #market-update-status{overflow-wrap:anywhere;margin-bottom:0}.market-update-panel #market-update-status[data-state=failed]{color:var(--positive)}.market-update-panel #market-update-status[data-state=succeeded]{color:var(--teal)}

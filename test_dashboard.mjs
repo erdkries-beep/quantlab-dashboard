@@ -24,10 +24,15 @@ const prefs=new Map(),mockToken="test-only-credential-not-real-123456789",base="
 const regimes=Object.fromEntries(["바닥","중간","천장"].map(n=>[n,{tiers:[{share:"0",buy:"-0.03",sell:"0.01",hold:5},...Array.from({length:5},()=>({share:"0.2",buy:"0.01",sell:"0.02",hold:10}))],buy_on_moc:true,fixed_quantity:false,no_buy_on_sale:false}]));
 const params={symbol:"SOXL",signal_symbol:"SOXX",regimes,virtual_first:false,indicator:"rsi_wilder",lookback:14,lower:"45",upper:"69"};
 const catalog={strategies:[{id:"6t",label:"Mock 6T",cash:"10000",params,switch:true},{id:"ibs",label:"IBS",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",sma:200,fee:0,sec:0,regimes:{"상승장":{split:3,hold:6,buy:.25,sell:.95},"하락장":{split:3,hold:6,buy:.37,sell:.60}}},switch:false},{id:"dongpa",label:"동파",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",split:7,rsi:10,regimes:{AG:{buy:.05,sell:.025,hold:7},SF:{buy:.03,sell:.002,hold:30}}},switch:false},{id:"wtr",label:"위대리 · 일간 정규화",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",divisor:2,buy_rates:[0,.5,.5,1,1.3],sell_rates:[1,1,.5,.333,.333]},switch:false}],symbols:["SOXL","SOXX"],indicators:[{id:"rsi_wilder",label:"RSI",threshold_unit:"rsi_points",lookback_unit:"weeks"}],latest:"2026-12-04",data_version:35};
-let requests=[],saved=null,presetStore=[],trackStore=[],tagStore={},tagEndpointEnabled=true;
+let requests=[],saved=null,presetStore=[],trackStore=[],tagStore={},tagEndpointEnabled=true,marketEndpointEnabled=true;
+let marketState={state:"idle",latest:"2026-12-04",oldest:"2026-12-04",symbols:24,at_latest:24,data_version:35};
 const credentials={get:async()=>saved,store:async c=>{stored.push(c.id);saved=c;return c;},preventSilentAccess:async()=>{}};
 class PasswordCredential{constructor(v){Object.assign(this,v,{type:"password"});}}
-const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){},confirm:()=>true},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.includes("/v1/tracking-tags")){
+const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){},confirm:()=>true},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.endsWith("/v1/market-update")){
+  if(!marketEndpointEnabled)return {ok:false,status:404};
+  if(init.method==="POST"){assert.deepEqual(JSON.parse(init.body),{});marketState={...marketState,state:"queued",stage:"대기"};}
+  return {ok:true,status:200,json:async()=>marketState};
+}if(url.includes("/v1/tracking-tags")){
   if(!tagEndpointEnabled)return {ok:false,status:404};
   const id=url.split("/v1/tracking-tags/")[1];
   if(init.method==="POST"){const tags=JSON.parse(init.body).tags;assert.ok(trackStore.some(t=>t.id===id));tagStore[id]=tags;return {ok:true,status:200,json:async()=>({id,tags})};}
@@ -234,3 +239,30 @@ assert.equal(vm.runInContext("verifiedStrategySource({saved_preset_id:'user_a',l
 assert.equal(vm.runInContext("verifiedStrategySource({source_strategy_id:'user_a',label:'9T'})",ctx),null);
 assert.equal(vm.runInContext("verifiedStrategySource({label:'unknown'})",ctx),null);
 console.log("PASS: authenticated strategy references override base source only; personal presets untouched");
+
+// Manual market refresh is authenticated, single request, and updates dates without resetting custom ranges.
+ctx.marketCatalog=catalog;ctx.marketBase=base;ctx.marketToken=mockToken;
+vm.runInContext("token=marketToken;base=marketBase;catalog={...marketCatalog};clearMarketStatus()",ctx);
+$("end").value="2025-12-31";$("tracking-start").value="2026-12-04";
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+assert.equal($("market-update").disabled,false);
+const marketBefore=requests.filter(r=>r.url.endsWith("/v1/market-update")&&r.init.method==="POST").length;
+$("market-update").onclick();
+await new Promise(r=>setImmediate(r));
+assert.equal($("market-update").disabled,true);
+$("market-update").onclick();
+assert.equal(requests.filter(r=>r.url.endsWith("/v1/market-update")&&r.init.method==="POST").length,marketBefore+1);
+marketState={...marketState,state:"succeeded",latest:"2026-12-07",oldest:"2026-12-07",data_version:59};
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+assert.equal($("market-latest").textContent,"2026-12-07");
+assert.equal($("tracking-start").value,"2026-12-07");
+assert.equal($("end").value,"2025-12-31");
+assert.equal($("market-update").disabled,false);
+marketState={...marketState,state:"failed",last_collection_error:{symbol:"QQQ",target:"2026-12-08",detail:"Nasdaq missing"}};
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+assert.match($("market-update-status").textContent,/Nasdaq missing/);
+marketEndpointEnabled=false;
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+assert.equal($("market-update").disabled,true);
+assert.match($("market-update-status").textContent,/설치/);
+console.log("PASS: authenticated manual market request, duplicate guard, result/polling, custom-date retention, error and legacy API fallback");
