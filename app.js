@@ -9,18 +9,48 @@ const status=t=>{$("status").textContent=t;$("editor-status").textContent=t;};
 function select(id,items,value){const s=$(id);s.replaceChildren(...items.map(o=>{let e=el("option",o.label);e.value=o.id;e.disabled=o.enabled===false;return e;}));if(value&&items.some(o=>o.id===value))s.value=value;}
 async function api(path,body){const r=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Authorization":"Bearer "+token,...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",referrerPolicy:"no-referrer",redirect:"error",credentials:"omit"});if(r.status===404||r.status===410){const e=Error("API 주소가 올바르지 않습니다. /quantlab-api까지 입력하세요.");e.httpStatus=r.status;throw e;}let data;try{data=await r.json();}catch{throw Error("API 응답을 확인하세요.");}if(!r.ok){const e=Error(typeof data.detail==="string"?data.detail:"요청을 확인하세요.");e.httpStatus=r.status;throw e;}return data;}
 
+// Display the human-readable revision, while all API and engine payloads retain
+// their exact numeric batch IDs. Cache immutable lookups only for this login.
+let revisionEpoch=0,revisionCache=new Map(),revisionPending=new Map(),revisionSupported=true;
+function resetRevisionLabels(){revisionEpoch++;revisionCache.clear();revisionPending.clear();revisionSupported=true;}
+function revisionParts(raw){
+  const str=String(raw??"—"),tail=str.match(/^(.*\+actual:)([0-9]+)$/),number=tail?Number(tail[2]):/^\d+$/.test(str)?Number(str):null;
+  return {id:Number.isSafeInteger(number)&&number>=0?number:null,lead:tail?tail[1]:""};
+}
+function labelRevision(node,prefix,raw,suffix=""){
+  const {id,lead}=revisionParts(raw),fallback=String(raw??"—"),epoch=revisionEpoch;
+  // The marker also prevents a slow historical lookup from overwriting a new result.
+  const key=epoch+"|"+prefix+"|"+fallback+"|"+suffix;node.dataset.revisionKey=key;
+  node.title=id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
+  const apply=label=>{if(epoch===revisionEpoch&&node.dataset.revisionKey===key)node.textContent=prefix+(label?lead+label:fallback)+suffix;};
+  apply(revisionCache.get(id));
+  if(id===null||!token||preview||!revisionSupported||revisionCache.has(id))return;
+  let pending=revisionPending.get(id);
+  if(!pending){
+    pending=api("/v1/data-revision/"+id).then(r=>{
+      if(epoch!==revisionEpoch)return null;
+      const label=r?.batch_id===id&&typeof r.revision==="string"&&/^\d+\.\d{6}-\d+$/.test(r.revision)?r.revision:null;
+      revisionCache.set(id,label);return label;
+    }).catch(e=>{if(epoch===revisionEpoch&&(e.httpStatus===404||e.httpStatus===410))revisionSupported=false;return null;})
+      .finally(()=>{if(epoch===revisionEpoch)revisionPending.delete(id);});
+    revisionPending.set(id,pending);
+  }
+  void pending.then(apply);
+}
+
 let marketChecking=false,marketActive=false,marketSupported=false,marketLastCheck=0;
 function clearMarketStatus(){
   marketActive=false;marketSupported=false;marketLastCheck=0;
   $("market-update").disabled=true;$("market-update").textContent="최신 일봉 업데이트";
-  $("market-latest").textContent="—";$("market-coverage").textContent="API 연결 후 확인";
+  $("market-latest").textContent="—";$("market-coverage").dataset.revisionKey="";$("market-coverage").textContent="API 연결 후 확인";
   $("market-update-status").textContent="정기 수집 일정과 무관하게 서버에서 수집할 수 있습니다.";
 }
 function renderMarketStatus(s){
   if(!s||!["idle","queued","running","succeeded","failed","busy"].includes(s.state))throw Error("일봉 갱신 API 응답 확인");
   marketSupported=true;marketActive=["queued","running"].includes(s.state);
   $("market-latest").textContent=s.latest||catalog?.latest||"—";
-  $("market-coverage").textContent=s.symbols?("최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+(s.verified_at_latest??"—")+"/"+s.at_latest+" · DB v"+s.data_version+(s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"")):"DB 상태 확인 필요";
+  if(s.symbols)labelRevision($("market-coverage"),"최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+(s.verified_at_latest??"—")+"/"+s.at_latest+" · DB v",s.data_version,s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"");
+  else{$("market-coverage").dataset.revisionKey="";$("market-coverage").textContent="DB 상태 확인 필요";}
   const error=s.last_collection_error;
   let message=marketActive?(s.stage||"대기")+" · 서버에서 실행 중":s.message||"수집 요청은 기존 정기 일정과 별개로 실행됩니다.";
   if(error&&(s.state==="failed"||error.target>s.latest))message+=" · 최근 실패: "+error.symbol+" "+error.target+" · "+error.detail;
@@ -36,7 +66,7 @@ function renderMarketStatus(s){
     if($("tracking-start").value===previous||!$("tracking-start").value)$("tracking-start").value=s.latest;
     $("tracking-start").max=s.latest;
     catalog={...catalog,latest:s.latest,data_version:s.data_version};
-    $("connection").textContent="연결 · DB v"+s.data_version;
+    labelRevision($("connection"),"연결 · DB v",s.data_version);
   }
 }
 async function refreshMarketStatus(force=false,submit=false){
@@ -276,7 +306,7 @@ function credentialAvailable(){return !!(window.PasswordCredential&&navigator.cr
 async function login(credential=null){
   const button=$("login");if(button.disabled||runBusy||saveBusy||trackingBusy||historyBusy)return;button.disabled=true;$("disconnect").disabled=true;
   loginStatus("서버 연결 확인 중…","pending");
-  clearTracks();
+  clearTracks();resetRevisionLabels();
   try{
     try{base=readEndpoint(credential?.id??$("endpoint").value);}catch{throw Error("HTTPS API 주소를 /quantlab-api까지 입력하세요.");}
     token=readToken(credential?.password??$("token").value);let c;
@@ -284,13 +314,13 @@ async function login(credential=null){
     if(!Array.isArray(c.strategies)||!Array.isArray(c.symbols)||!Array.isArray(c.indicators))throw Error("API 주소의 응답이 올바르지 않습니다. /quantlab-api까지 확인하세요.");
     preview=false;openTrackHistory=null;strategySources={};
     try{const links=await api("/v1/strategy-sources");if(links?.sources&&typeof links.sources==="object")strategySources=links.sources;}catch{}
-    showCatalog(c);$("endpoint").value=base;$("token").value="";$("connection").textContent="연결 · DB v"+c.data_version;loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);clearMarketStatus();$("market-latest").textContent=c.latest||"—";void refreshMarketStatus(true);
+    showCatalog(c);$("endpoint").value=base;$("token").value="";labelRevision($("connection"),"연결 · DB v",c.data_version);loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);clearMarketStatus();$("market-latest").textContent=c.latest||"—";void refreshMarketStatus(true);
     if(!credential&&$("remember").checked&&credentialAvailable()){
       // The browser password manager, never application storage, keeps the secret.
       try{await navigator.credentials.store(new PasswordCredential({id:base,password:token,name:"Like it Quant Lab"}));}catch{}
     }
   }catch(e){
-    token="";catalog=null;clearMarketStatus();strategySources={};$("strategy").disabled=true;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;setRunDisabled(true);
+    resetRevisionLabels();token="";catalog=null;clearMarketStatus();strategySources={};$("strategy").disabled=true;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;setRunDisabled(true);
     loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connect").open=true;
     if(credential){$("token").value="";try{await navigator.credentials.preventSilentAccess();}catch{}}
   }finally{button.disabled=false;$("disconnect").disabled=false;if(trackingView==="tracking")void loadTracking();}
@@ -299,7 +329,7 @@ $("connect-form").onsubmit=e=>{e.preventDefault();writeRemember();void login();}
 $("remember").checked=readRemember();
 $("remember").onchange=()=>{writeRemember();if(!$("remember").checked&&navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});};
 $("disconnect").onclick=()=>{
-  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();token="";base="";catalog=null;clearMarketStatus();strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
+  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();resetRevisionLabels();token="";base="";catalog=null;clearMarketStatus();strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
   $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
   $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;$("pin").disabled=true;$("print").disabled=true;
   $("connection").textContent="미연결";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
@@ -411,14 +441,14 @@ if(m.filled_orders===0){
   warning.textContent=m.holding_sessions===0?"실제 체결 0건 · 보유일 0일. "+(blocked.length?blocked.join("·")+"의 1티어 0% / 가상 진입 꺼짐: 가상 0주 매수를 켜거나 배분을 수정하세요.":"매수 조건·티어 배분·준비기간을 확인하세요.")+" 회색 곡선은 기준 종목입니다.":"조회 기간 내 신규 체결 0건 · 기존 보유 자산의 가격 변화는 성과에 포함됩니다.";
 }
 $("benchmark-legend").textContent=c.spec.benchmark?"기준 종목 ("+c.spec.benchmark+")":"기준 종목";$("benchmark-legend").hidden=!c.spec.benchmark;
-$("final").textContent=usd(m.final_equity);$("scope").textContent="시작 "+usd(m.initial_equity)+" · "+m.sessions.toLocaleString()+" 거래일";$("runname").textContent=r.label||full?.label||c.spec.strategy;$("runmeta").textContent=c.spec.symbols.join(", ")+" · "+r.range.start+" ~ "+r.range.end+" · "+c.dataset_id+" · "+(r.range.filtered?"기간 조회":r.stored_id?"저장된 결과":"신규 실행");$("subtitle").textContent=(r.range.fictional?"가상 거래일 D"+r.range.scenario_start_day+" ~ D"+r.range.scenario_end_day:r.range.start+" ~ "+r.range.end)+" · "+c.spec.strategy_version+" · 데이터 "+c.data_version;
+$("final").textContent=usd(m.final_equity);$("scope").textContent="시작 "+usd(m.initial_equity)+" · "+m.sessions.toLocaleString()+" 거래일";$("runname").textContent=r.label||full?.label||c.spec.strategy;$("runmeta").textContent=c.spec.symbols.join(", ")+" · "+r.range.start+" ~ "+r.range.end+" · "+c.dataset_id+" · "+(r.range.filtered?"기간 조회":r.stored_id?"저장된 결과":"신규 실행");labelRevision($("subtitle"),(r.range.fictional?"가상 거래일 D"+r.range.scenario_start_day+" ~ D"+r.range.scenario_end_day:r.range.start+" ~ "+r.range.end)+" · "+c.spec.strategy_version+" · 데이터 ",c.data_version);
 for(const [id,val] of [["viewstart",r.range.start],["viewend",r.range.end]]){const i=$(id);i.min=r.range.original_start;i.max=r.range.original_end;i.value=val;i.disabled=preview||r.range.fictional||!!r.tracking_id||!!r.archived_ledger;}$("filter").disabled=preview||r.range.fictional||!!r.tracking_id||!!r.archived_ledger;$("track-report-note").hidden=!r.tracking_id;$("reset").disabled=preview;
 $("cards").replaceChildren(...cardGroups.map(([name,...specs])=>{let group=el("div",undefined,"cardgroup"),g=el("div",undefined,"metric-grid");group.append(el("h3",name));for(const [key,label,f,desc] of specs){const card=el("article",undefined,"metric");card.append(el("small",label),el("strong",f(m[key]),f===pct&&["total_return","cagr","mdd","realized_mdd","mean_dd","monthly_mean","avg_win_trade","avg_loss_trade"].includes(key)?tone(m[key]):""),el("p",desc));g.append(card);}group.append(g);return group;}));
 heat();const y=r.year_stats;$("yearstats").textContent="완결 연도 "+y.count+" · 수익 연도 "+y.wins+" · 최고 "+(y.best?.period||"—")+" "+pct(y.best?.return)+" · 최저 "+(y.worst?.period||"—")+" "+pct(y.worst?.return)+" · 평균 연내 MDD "+pct(y.mean_mdd);table("years",["연도","연 수익률","연내 MDD","누적 MDD","평균 DD","Sharpe","Sortino","일 승률","수익 월","기말 자산"],r.years.map(y=>[y.period+(y.partial?"*":""),el("span",pct(y.return),tone(y.return)),el("span",pct(y.mdd),"loss"),pct(y.global_mdd),pct(y.mean_dd),fmt(y.sharpe),fmt(y.sortino),pct(y.day_win),y.winning_months+"/"+y.observed_months,usd(y.final_equity)]));
 const w=r.recovery.worst;const rec=$("recovery");rec.replaceChildren();for(const [title,value,detail] of [["최악 낙폭",pct(w?.depth),w?(w.peak||"시작 기준")+" → "+w.trough+" → "+(w.recovery||"미회복"):"낙폭 없음"],["현재 고점 미회복",days(m.current_drawdown_sessions),"최근 고점 "+(r.recovery.peak_day||"시작 기준")],["고점 회복 필요 수익률",pct(r.recovery.needed),"현재 고점 대비 기준"]]){let a=el("div");a.append(el("small",title),el("strong",value),el("small",detail));rec.append(a);}
 $("tradeinfo").textContent="매수 "+m.buy_orders+"건 · 매도 "+m.sale_orders+"건 · 수수료 "+usd(m.fees)+" · 보유 "+m.holding_sessions+"일 / 현금 "+m.cash_only_sessions+"일 · 청산 승률 "+pct(m.win_rate);
 table("trades",["거래일","종목","방향","수량","체결가","수수료","실현손익","보유일"],r.trades.slice(-100).reverse().map(t=>[t.session,t.symbol,t.side,t.quantity,t.price,t.fee,t.realized,t.holding_sessions]));
-$("provenance").textContent="주가 데이터: "+c.dataset_id+" · 버전 "+c.data_version+" · 가격 정밀도 "+c.price_precision+" · "+(c.effective_tick?"tick "+c.effective_tick:"원천 정밀도 또는 엔진 기준");const authors=$("authors");authors.replaceChildren();function walk(o,k=""){if(typeof o==="string"){if(/https?:\/\//.test(o)&&/^https?:\/\//.test(o)){try{let u=new URL(o);if(u.protocol==="https:"){const a=el("a",k+": "+o);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";authors.append(a,el("div"));}}catch{}}else if(/author|source|community|quality|warning|name|note/i.test(k))authors.append(el("div",k+": "+o));}else if(o&&typeof o==="object")for(const [key,v] of Object.entries(o))walk(v,k? k+" · "+key:key);}
+labelRevision($("provenance"),"주가 데이터: "+c.dataset_id+" · 버전 ",c.data_version," · 가격 정밀도 "+c.price_precision+" · "+(c.effective_tick?"tick "+c.effective_tick:"원천 정밀도 또는 엔진 기준"));const authors=$("authors");authors.replaceChildren();function walk(o,k=""){if(typeof o==="string"){if(/https?:\/\//.test(o)&&/^https?:\/\//.test(o)){try{let u=new URL(o);if(u.protocol==="https:"){const a=el("a",k+": "+o);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";authors.append(a,el("div"));}}catch{}}else if(/author|source|community|quality|warning|name|note/i.test(k))authors.append(el("div",k+": "+o));}else if(o&&typeof o==="object")for(const [key,v] of Object.entries(o))walk(v,k? k+" · "+key:key);}
 walk(c.data_provenance);const verifiedSource=verifiedStrategySource(r);if(verifiedSource){walk(verifiedSource.url,verifiedSource.label||"전략 검증 시트");authors.append(el("div",verifiedSource.note||"참고용 · 실행 설정은 저장값 사용","hint"));}else if(c.source_sheet)walk(c.source_sheet,r.customized?"참고 프리셋 원본 (사용자 편집)":"전략 원본");const qualities={};for(const s of r.series)for(const v of Object.values(s.annotation?.symbols||{}))if(v.quality&&v.quality!=="ok")qualities[v.quality]=(qualities[v.quality]||0)+1;$("metadata").textContent=JSON.stringify({config:c,quality_flags:qualities,run_id:r.id},null,2);$("notes").replaceChildren(...r.notes.map(x=>el("li",x)));charts();compare();
 }
 const NS="http://www.w3.org/2000/svg";function svg(tag,atts){const e=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(atts))e.setAttribute(k,v);return e;}
@@ -766,7 +796,9 @@ function renderTracks(){
     const card=el("article",undefined,"tracking-card"),s=t.latest_snapshot;card.dataset.trackId=t.id;
     card.append(trackOrderControls(card,t,index,visible),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
     renderTrackTags(card,t);
-    card.append(el("p",(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—")+(s?" · DB v"+s.data_version:"")));
+    const trackVersion=el("p"),trackPrefix=(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—");
+    if(s)labelRevision(trackVersion,trackPrefix+" · DB v",s.data_version);else trackVersion.textContent=trackPrefix;
+    card.append(trackVersion);
     if(t.status==="pending")card.append(el("p","최초 원장 계산 대기 · 서버에 등록됨 · 장기/복잡 전략은 PC 워커에서 한 번 계산", "hint"));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
     const g=el("div",undefined,"tracking-grid");

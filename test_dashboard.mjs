@@ -24,11 +24,15 @@ const prefs=new Map(),mockToken="test-only-credential-not-real-123456789",base="
 const regimes=Object.fromEntries(["바닥","중간","천장"].map(n=>[n,{tiers:[{share:"0",buy:"-0.03",sell:"0.01",hold:5},...Array.from({length:5},()=>({share:"0.2",buy:"0.01",sell:"0.02",hold:10}))],buy_on_moc:true,fixed_quantity:false,no_buy_on_sale:false}]));
 const params={symbol:"SOXL",signal_symbol:"SOXX",regimes,virtual_first:false,indicator:"rsi_wilder",lookback:14,lower:"45",upper:"69"};
 const catalog={strategies:[{id:"6t",label:"Mock 6T",cash:"10000",params,switch:true},{id:"ibs",label:"IBS",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",sma:200,fee:0,sec:0,regimes:{"상승장":{split:3,hold:6,buy:.25,sell:.95},"하락장":{split:3,hold:6,buy:.37,sell:.60}}},switch:false},{id:"dongpa",label:"동파",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",split:7,rsi:10,regimes:{AG:{buy:.05,sell:.025,hold:7},SF:{buy:.03,sell:.002,hold:30}}},switch:false},{id:"wtr",label:"위대리 · 일간 정규화",cash:"10000",params:{symbol:"SOXL",signal_symbol:"SOXX",divisor:2,buy_rates:[0,.5,.5,1,1.3],sell_rates:[1,1,.5,.333,.333]},switch:false}],symbols:["SOXL","SOXX"],indicators:[{id:"rsi_wilder",label:"RSI",threshold_unit:"rsi_points",lookback_unit:"weeks"}],latest:"2026-12-04",data_version:35};
-let requests=[],saved=null,presetStore=[],trackStore=[],tagStore={},tagEndpointEnabled=true,marketEndpointEnabled=true;
+let requests=[],saved=null,presetStore=[],trackStore=[],tagStore={},tagEndpointEnabled=true,marketEndpointEnabled=true,revisionEndpointEnabled=false;
 let marketState={state:"idle",latest:"2026-12-04",oldest:"2026-12-04",symbols:24,at_latest:24,data_version:35};
 const credentials={get:async()=>saved,store:async c=>{stored.push(c.id);saved=c;return c;},preventSilentAccess:async()=>{}};
 class PasswordCredential{constructor(v){Object.assign(this,v,{type:"password"});}}
-const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){},confirm:()=>true},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.endsWith("/v1/market-update")){
+const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getElementById:$,createElement:t=>new Node(t),createElementNS:(ns,t)=>new Node(t),createTextNode:t=>t,querySelectorAll:()=>[],documentElement:new Node()},window:{PasswordCredential,addEventListener(){},print(){},confirm:()=>true},PasswordCredential,navigator:{credentials},localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)},fetch:async (url,init)=>{requests.push({url,init});assert.equal(init.headers.Authorization,"Bearer "+mockToken);if(url.includes("/v1/data-revision/")){
+  if(!revisionEndpointEnabled)return {ok:false,status:404};
+  const id=Number(url.split("/").at(-1));
+  return {ok:true,status:200,json:async()=>({batch_id:id,revision:({35:"1.261205-24",59:"1.261208-24",60:"1.261208-25"})[id]??null})};
+}if(url.endsWith("/v1/market-update")){
   if(!marketEndpointEnabled)return {ok:false,status:404};
   if(init.method==="POST"){assert.deepEqual(JSON.parse(init.body),{});marketState={...marketState,state:"queued",stage:"대기"};}
   return {ok:true,status:200,json:async()=>marketState};
@@ -347,3 +351,40 @@ await vm.runInContext("pollTracking()",ctx);
 assert.match($("tracking-status").textContent,/최초 원장 계산 완료/);
 assert.ok(cardById("track_pending"));
 console.log("PASS: pending registration and asynchronous initial completion polling");
+
+// Display-only version mapping: live DB, historical reports and tracking snapshots.
+revisionEndpointEnabled=true;marketEndpointEnabled=true;
+vm.runInContext("resetRevisionLabels()",ctx);
+marketState={...marketState,state:"idle",last_collection_error:null,data_version:59};
+const revRequests=()=>requests.filter(r=>r.url.includes("/v1/data-revision/")).length;
+let revBefore=revRequests();
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+await new Promise(r=>setImmediate(r));
+assert.equal($("connection").textContent,"연결 · DB v1.261208-24");
+assert.match($("market-coverage").textContent,/DB v1\.261208-24/);
+assert.match($("connection").title,/59/);
+assert.equal(vm.runInContext("catalog.data_version",ctx),59);
+assert.equal(revRequests(),revBefore+1);
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+assert.equal(revRequests(),revBefore+1);
+vm.runInContext("renderTracks()",ctx);
+assert.ok(cardById("track_pending").children.some(x=>String(x.textContent).includes("DB v1.261208-24")));
+ctx.revisionReport={...r,config:{...r.config,data_version:"source-v2+actual:35"}};
+vm.runInContext("render(revisionReport)",ctx);
+await new Promise(r=>setImmediate(r));
+assert.match($("subtitle").textContent,/source-v2\+actual:1\.261205-24/);
+assert.match($("provenance").title,/source-v2\+actual:35/);
+assert.equal(vm.runInContext("active.config.data_version",ctx),"source-v2+actual:35");
+marketState={...marketState,data_version:60};
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+await new Promise(r=>setImmediate(r));
+assert.match($("connection").textContent,/1\.261208-25/);
+assert.match($("subtitle").textContent,/1\.261205-24/);
+revisionEndpointEnabled=false;
+vm.runInContext("resetRevisionLabels()",ctx);
+await vm.runInContext("refreshMarketStatus(true)",ctx);
+await new Promise(r=>setImmediate(r));
+assert.equal($("connection").textContent,"연결 · DB v60");
+revBefore=revRequests();await vm.runInContext("refreshMarketStatus(true)",ctx);
+assert.equal(revRequests(),revBefore);
+console.log("PASS: readable market revisions, archived as-of labels, cached and legacy fallback, unchanged calculation IDs");
