@@ -27,7 +27,7 @@ html[data-view=tracking] aside #runform,html[data-view=tracking] aside .aside-ti
 .tracking-card p{font-size:12px;overflow-wrap:anywhere}
 .tracking-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
 .tracking-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-#tracking-history-panel{margin-top:20px}
+.tracking-history-panel{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);min-width:0}.tracking-history-panel h3{margin:0;font-size:14px}.tracking-history-panel .scroll{max-height:420px;overflow:auto}.tracking-history-panel thead th{position:sticky;top:0;z-index:2}.tracking-history-panel thead th:first-child{z-index:3}
 @media(max-width:800px){.tracking-inputs,.tracking-grid{grid-template-columns:repeat(2,minmax(0,1fr))}nav .nav-tab{padding:6px;font-size:11px}}
 @media(max-width:400px){header nav{gap:0}header .brand small{display:none}.tracking-inputs{grid-template-columns:1fr}}
 
@@ -49,6 +49,59 @@ button.secondary.danger{color:#a12c38;border-color:#e3c6ca}button.secondary.dang
 
 .retention-panel{margin-bottom:10px;padding:12px 16px}.retention-box{margin-top:10px}.retention-note{font-size:12px;color:#475569}.retention-panel .hint,.retention-box .hint{margin:4px 0}.retention-panel .hint:empty,.retention-box .hint:empty{display:none}
 
+/* Daily tracking order: only the header handle is draggable. */
+.tracking-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.tracking-card-head h3{margin:0;flex:1;min-width:0}
+.tracking-order-controls{display:flex;align-items:center;gap:5px;flex-shrink:0}
+.tracking-grip{display:inline-flex;align-items:center;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--muted);font-size:12px;cursor:grab;user-select:none}
+.tracking-grip[draggable="false"]{opacity:.5;cursor:default}
+.tracking-grip:active{cursor:grabbing}
+.tracking-move{min-width:34px;padding:5px 8px;font-weight:700}
+.tracking-card[data-dragging="true"]{opacity:.48}
+.tracking-card[data-drop="before"]{box-shadow:0 -4px 0 #315fbb}
+.tracking-card[data-drop="after"]{box-shadow:0 4px 0 #315fbb}
+@media(max-width:520px){.tracking-card-head{align-items:flex-start}.tracking-grip{font-size:11px;padding:5px 7px}}
+
+/* Daily tracking tags, independent of backtest execution. */
+#tracking-tags-nav{margin-top:22px}
+#tracking-tags-nav[hidden]{display:none}
+.tag-nav-heading h2{font-size:18px;margin:5px 0}
+#tracking-tag-filters{display:flex;flex-direction:column;gap:5px;margin-top:14px}
+.tag-filter{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;background:transparent;color:var(--ink);border:1px solid transparent;padding:9px 10px;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.tag-filter:hover{background:#f4f6f9}
+.tag-filter[aria-pressed="true"]{color:var(--accent);background:#e9f1fa;border-color:#c9d9ee}
+.tag-count{flex-shrink:0;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.tracking-register-tags{margin-top:10px}
+.tracking-tag-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tracking-tag-chip{border:1px solid #d6e1ec;background:#f0f5fa;color:var(--accent);font-size:12px;border-radius:20px;padding:4px 9px;max-width:100%;overflow-wrap:anywhere;font-weight:600}
+.tracking-tag-edit{padding:4px 8px;font-size:11px}
+.tracking-tag-editor{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.tracking-tag-editor input{flex:1;min-width:180px;margin:0}
+@media(max-width:740px){#tracking-tag-filters{display:flex;flex-direction:row;flex-wrap:wrap;gap:5px}.tag-filter{width:auto;max-width:100%;border-color:var(--line)}}
+
+.market-update-panel{padding:12px 16px;margin-bottom:16px}.market-update-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.market-update-head strong{font-size:14px}.market-update-head p{margin:3px 0}.market-update-panel #market-update-status{overflow-wrap:anywhere;margin-bottom:0}.market-update-panel #market-update-status[data-state=failed]{color:var(--positive)}.market-update-panel #market-update-status[data-state=succeeded]{color:var(--teal)}
+
+/* Shared trading-day cursor: keep the selected session visible above all three charts. */
+.cursor{position:sticky;top:8px;z-index:3;padding:11px 12px;border:1px solid #dce5ee;background:#f6f8fb;box-shadow:0 2px 6px #2539590a}
+.cursor[data-selected=true]{border-color:#9cb9d7;background:#f2f7fd}
+.cursor-head{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:9px}
+.cursor-head strong{font-size:15px;color:var(--navy)}
+.cursor-head span{font-size:11px;color:var(--muted)}
+.cursor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:9px 12px}
+.cursor-grid>div{min-width:0}
+.cursor-grid small{display:block;font-size:10px;color:var(--muted);margin-bottom:2px}
+.cursor-grid strong{display:block;font-size:13px;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.interactive-chart{cursor:crosshair;touch-action:pan-y}
+.interactive-chart:focus-visible{outline:2px solid #7198c4;outline-offset:2px;border-radius:3px}
+.chart-tooltip{position:absolute;top:8px;z-index:2;max-width:calc(100% - 16px);width:max-content;padding:8px 10px;pointer-events:none;background:#fff;border:1px solid #cad8e5;border-radius:7px;box-shadow:0 3px 12px #25395920;color:var(--ink);font-size:11px;font-variant-numeric:tabular-nums}
+.chart-tooltip[hidden]{display:none}
+.chart-tooltip-date{display:block;color:var(--navy);margin-bottom:5px;font-size:12px}
+.chart-tooltip-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:3px 0}
+.chart-tooltip-row span{color:var(--muted)}
+.chart-tooltip-row b{overflow-wrap:anywhere;text-align:right}
+@media(max-width:600px){.cursor{padding:8px;top:4px}.cursor-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px}.cursor-grid strong{font-size:12px}.cursor-head{margin-bottom:6px}.chart-tooltip{padding:6px 8px}.chart-tooltip-row{gap:6px}}
+@media print{.cursor{position:static;box-shadow:none}.chart-tooltip{display:none!important}}
+
 html[data-view=portfolio] main>:not(#portfolio-panel):not(footer){display:none!important}
 html[data-view=portfolio] aside #runform,html[data-view=portfolio] aside .aside-title{display:none}
 #pf-sleeves input,#pf-sleeves select{min-width:88px;width:100%}#pf-sleeves td{min-width:90px}#pf-sleeves td:nth-child(2){min-width:200px}#pf-sleeves td:last-child{min-width:50px}.pf-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}#pf-result{margin-top:20px}#pf-result h2{margin-top:20px}
@@ -61,3 +114,5 @@ body>header .nav-tab.active{background:#e8eff8}
 html{scroll-padding-top:90px}
 @media(max-width:650px){body>header{top:5px;width:calc(100% - 12px);margin-top:5px;gap:6px;padding:7px 10px;border-radius:12px;flex-wrap:wrap}body>header .brand{flex:1}body>header nav{order:3;flex:0 0 100%;justify-content:space-between;overflow-x:auto}body>header .nav-tab{flex:1;white-space:nowrap;padding:8px 5px;font-size:11px}body>header .logo{width:29px;height:29px}body>header .brand small{display:none}html{scroll-padding-top:118px}}
 @media print{body>header{display:none!important}}
+
+@media screen{.cursor{top:90px}}@media screen and (max-width:650px){.cursor{top:118px}}
