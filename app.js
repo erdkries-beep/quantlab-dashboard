@@ -88,7 +88,7 @@ async function refreshMarketStatus(force=false,submit=false){
 $("market-update").onclick=()=>{if(marketSupported&&!marketActive&&!marketChecking)void refreshMarketStatus(true,true);};
 setInterval(()=>refreshMarketStatus(),10000);
 
-let activeJobId=null;
+let activeJobId=null,annualLookupWaiting=false,annualLookupCancelled=false;
 const pcOnly=el("input");pcOnly.type="checkbox";
 const pcLabel=el("label",undefined,"ql-pc-only");pcLabel.append(pcOnly,document.createTextNode("PC 전용"));pcLabel.title="선택하면 오라클에서 실행하지 않고 PC 워커를 기다립니다.";
 const cancelJob=el("button","작업 취소");cancelJob.type="button";cancelJob.disabled=true;
@@ -130,11 +130,26 @@ async function refreshWorkerStatus(){
 setInterval(refreshWorkerStatus,5000);
 const states={queued:"대기",running:"실행 중",succeeded:"완료",failed:"실패",cancelled:"취소",timed_out:"시간 초과"};
 const phases={preparing:"데이터 준비",calculating:"계산",uploading:"결과 저장"};
-cancelJob.onclick=async()=>{if(!activeJobId)return;try{await api("/v1/jobs/"+activeJobId+"/cancel",{});status("취소 요청 · 워커 종료 확인 중");}catch(e){status(e.message);}};
+cancelJob.onclick=async()=>{if(annualLookupWaiting){annualLookupCancelled=true;status("원장 조회 대기 종료 · 요청된 원장 갱신은 서버에서 유지");return;}if(!activeJobId)return;try{await api("/v1/jobs/"+activeJobId+"/cancel",{});status("취소 요청 · 워커 종료 확인 중");}catch(e){status(e.message);}};
 recentJobs.onclick=async()=>{jobBox.hidden=false;jobBox.replaceChildren(el("p","작업 조회 중…"));try{const list=await api("/v1/jobs");jobBox.replaceChildren(el("p",list.workers.some(w=>w.online&&w.compatible)?"PC 워커 연결됨":"PC 워커 꺼짐 또는 연결 대기"));for(const j of list.jobs){const line=el("div",j.id.slice(0,8)+" · "+(j.target==="pc"?"PC":"Oracle")+" · "+(states[j.state]||j.state)+" ");if(j.state==="queued"||j.state==="running"){const b=el("button","취소");b.type="button";b.onclick=async()=>{try{await api("/v1/jobs/"+j.id+"/cancel",{});recentJobs.click();}catch(e){status(e.message);}};line.append(b);}else if(j.state==="succeeded"){const b=el("button","결과");b.type="button";b.onclick=async()=>{try{full=await api("/v1/jobs/"+j.id+"/result");render(full);status("저장된 결과 · "+j.id.slice(0,8));}catch(e){status(e.message);}};line.append(b);}jobBox.append(line);}}catch(e){jobBox.replaceChildren(el("p",e.message));}};
 async function runQueued(body){
  if(body.period_mode==="historical"&&body.source==="auto"&&/^(2002|201[1-9]|202[0-6])-01-01$/.test(body.start||"")){
-   try{const cached=await api("/v1/annual-ledgers/lookup",body);if(cached.hit&&cached.report)return cached.report;}catch(e){if(e.httpStatus!==404)throw e;}
+   try{
+     let cached=await api("/v1/annual-ledgers/lookup",body);
+     if(cached.hit&&cached.report)return cached.report;
+     if(cached.pending){
+       annualLookupWaiting=true;annualLookupCancelled=false;cancelJob.disabled=false;
+       try{
+         while(cached.pending){
+           status("저장 원장 증분 갱신 대기 · "+(cached.target||"최신 거래일")+(cached.requires_pc?" · PC 워커를 켜 주세요":" · 실전매매 우선"));
+           await new Promise(r=>setTimeout(r,10000));
+           if(annualLookupCancelled)throw Error("원장 조회 대기 종료");
+           cached=await api("/v1/annual-ledgers/lookup",body);
+           if(cached.hit&&cached.report)return cached.report;
+         }
+       }finally{annualLookupWaiting=false;cancelJob.disabled=true;}
+     }
+   }catch(e){if(e.httpStatus!==404)throw e;}
  }
  let j;try{j=await api("/v1/jobs",{run:body,...(pcOnly.checked?{target:"pc"}:{})});}catch(e){if(pcOnly.checked||!e.message.includes("API 주소가 올바르지 않습니다"))throw e;const legacy=await api("/v1/runs",body);if(legacy.metrics)return legacy;j=legacy;}
  activeJobId=j.id;cancelJob.disabled=false;let online=null,lastCheck=0;
