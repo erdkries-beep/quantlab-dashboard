@@ -11,8 +11,8 @@ async function api(path,body){const r=await fetch(base+path,{method:body===undef
 
 // Display the human-readable revision, while all API and engine payloads retain
 // their exact numeric batch IDs. Cache immutable lookups only for this login.
-let revisionEpoch=0,revisionCache=new Map(),revisionPending=new Map(),revisionSupported=true;
-function resetRevisionLabels(){revisionEpoch++;revisionCache.clear();revisionPending.clear();revisionSupported=true;}
+let revisionEpoch=0,revisionCache=new Map(),revisionPending=new Map(),revisionRetry=new Map();
+function resetRevisionLabels(){revisionEpoch++;revisionCache.clear();revisionPending.clear();revisionRetry.clear();}
 function revisionParts(raw){
   const str=String(raw??"—"),tail=str.match(/^(.*\+actual:)([0-9]+)$/),number=tail?Number(tail[2]):/^\d+$/.test(str)?Number(str):null;
   return {id:Number.isSafeInteger(number)&&number>=0?number:null,lead:tail?tail[1]:""};
@@ -24,14 +24,16 @@ function labelRevision(node,prefix,raw,suffix=""){
   node.title=id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
   const apply=label=>{if(epoch===revisionEpoch&&node.dataset.revisionKey===key)node.textContent=prefix+(label?lead+label:fallback)+suffix;};
   apply(revisionCache.get(id));
-  if(id===null||!token||preview||!revisionSupported||revisionCache.has(id))return;
+  if(id===null||!token||preview||revisionCache.has(id)||(revisionRetry.get(id)||0)>Date.now())return;
   let pending=revisionPending.get(id);
   if(!pending){
     pending=api("/v1/data-revision/"+id).then(r=>{
       if(epoch!==revisionEpoch)return null;
       const label=r?.batch_id===id&&typeof r.revision==="string"&&/^\d+\.\d{6}-\d+$/.test(r.revision)?r.revision:null;
-      revisionCache.set(id,label);return label;
-    }).catch(e=>{if(epoch===revisionEpoch&&(e.httpStatus===404||e.httpStatus===410))revisionSupported=false;return null;})
+      if(label){revisionCache.set(id,label);revisionRetry.delete(id);}
+      else revisionRetry.set(id,Date.now()+60000);
+      return label;
+    }).catch(()=>{if(epoch===revisionEpoch)revisionRetry.set(id,Date.now()+60000);return null;})
       .finally(()=>{if(epoch===revisionEpoch)revisionPending.delete(id);});
     revisionPending.set(id,pending);
   }
