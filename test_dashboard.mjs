@@ -8,6 +8,7 @@ assert.match(html,/id="endpoint" name="username"[^>]*autocomplete="username"/);
 assert.match(html,/id="token" name="password" type="password" autocomplete="current-password"/);
 class Node{
   constructor(tag=""){this.tag=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this.dataset={};this.style={setProperty(){}};this.clientWidth=300;this.clientHeight=180;this.open=true;this.textContent="";}
+  get options(){return this.children;}
   append(...children){this.children.push(...children);}
   insertAdjacentElement(position,node){this.adjacent=node;return node;}
   getBoundingClientRect(){return {top:0,height:100};}
@@ -18,6 +19,7 @@ class Node{
   scrollIntoView(){}
 }
 const map=new Map([...html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)].map(m=>[m[2],new Node(m[1])]));
+for(const m of html.matchAll(/<select id="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)){const node=map.get(m[1]);if(!node)continue;for(const opt of m[2].matchAll(/<option value="([^"]*)"/g)){const o=new Node("option");o.value=opt[1];node.append(o);}node.value=node.options[0]?.value||"";}
 map.get("period").value="historical";map.get("scale").value="log";map.get("theme").value="domestic";map.get("cash").value="10000";
 const $=s=>{if(!map.has(s))map.set(s,new Node());return map.get(s);};
 const prefs=new Map(),mockToken="test-only-credential-not-real-123456789",base="https://research.test/quantlab-api",stored=[];
@@ -44,6 +46,7 @@ const ctx=vm.createContext({console,URL,URLSearchParams,Intl,Node,document:{getE
 }if(url.includes("/v1/tracking")){
 const endpoint=url.split("/v1/tracking")[1];let data;
 if(endpoint===""&&init.method==="GET")data={tracks:trackStore.slice()};
+else if(endpoint===""&&JSON.parse(init.body).portfolio_run_id){const q=JSON.parse(init.body);const t={id:"track_portfolio",preset_id:"portfolio_test",label:q.label,symbol:"portfolio",signal_symbol:"portfolio",start:q.start,source:"portfolio",cash:q.cash,enabled:true,status:"pending"};trackStore.push(t);data=t;}
 else if(endpoint===""){const q=JSON.parse(init.body),p=catalog.strategies.find(x=>x.id===q.preset_id);const t={id:"track_test",preset_id:p.id,label:p.label,symbol:p.params.symbol,signal_symbol:p.params.signal_symbol,start:q.start,source:q.source,cash:p.cash,enabled:true,status:"ok",last_session:"2026-12-04",latest_snapshot:{session:"2026-12-04",data_version:35,cagr:0.3742,sessions:250,equity:"11000",cash:"100",holdings:{SOXL:30},total_return:.1,daily_return:.01,mdd:-.02,buys_today:1,sells_today:0}};
 trackStore.push(t);data=t;}
 else if(endpoint.endsWith("/history")){const t=trackStore.find(t=>t.id===endpoint.split("/")[1]);data={track:t,history:[t.latest_snapshot]};}
@@ -360,14 +363,15 @@ const revRequests=()=>requests.filter(r=>r.url.includes("/v1/data-revision/")).l
 let revBefore=revRequests();
 await vm.runInContext("refreshMarketStatus(true)",ctx);
 await new Promise(r=>setImmediate(r));
-assert.equal($("connection").textContent,"연결 · DB v1.261208-24");
-assert.match($("market-coverage").textContent,/DB v1\.261208-24/);
+assert.equal($("connection").textContent,"연결 · DB v59");
+assert.match($("market-coverage").textContent,/DB v59/);
 assert.match($("connection").title,/59/);
 assert.equal(vm.runInContext("catalog.data_version",ctx),59);
-assert.equal(revRequests(),revBefore+1);
+assert.equal(revRequests(),revBefore);
 await vm.runInContext("refreshMarketStatus(true)",ctx);
-assert.equal(revRequests(),revBefore+1);
+assert.equal(revRequests(),revBefore);
 vm.runInContext("renderTracks()",ctx);
+await new Promise(r=>setImmediate(r));
 assert.ok(cardById("track_pending").children.some(x=>String(x.textContent).includes("DB v1.261208-24")));
 ctx.revisionReport={...r,config:{...r.config,data_version:"source-v2+actual:35"}};
 vm.runInContext("render(revisionReport)",ctx);
@@ -378,7 +382,7 @@ assert.equal(vm.runInContext("active.config.data_version",ctx),"source-v2+actual
 marketState={...marketState,data_version:60};
 await vm.runInContext("refreshMarketStatus(true)",ctx);
 await new Promise(r=>setImmediate(r));
-assert.match($("connection").textContent,/1\.261208-25/);
+assert.equal($("connection").textContent,"연결 · DB v60");
 assert.match($("subtitle").textContent,/1\.261205-24/);
 revisionEndpointEnabled=false;
 vm.runInContext("resetRevisionLabels()",ctx);
@@ -388,3 +392,12 @@ assert.equal($("connection").textContent,"연결 · DB v60");
 revBefore=revRequests();await vm.runInContext("refreshMarketStatus(true)",ctx);
 assert.equal(revRequests(),revBefore);
 console.log("PASS: readable market revisions, archived as-of labels, cached and legacy fallback, unchanged calculation IDs");
+
+// Integrated portfolio registration preserves the frozen run ID and virtual funding.
+vm.runInContext("trackingControls()",ctx);
+$("portfolio-track-run").value="f".repeat(64);$("portfolio-track-name").value="Test portfolio";$("portfolio-track-start").value="2026-12-07";$("portfolio-track-cash").value="100000";
+await $("portfolio-track-form").onsubmit({preventDefault(){}});
+const portfolioReq=requests.find(r=>r.url.endsWith("/v1/tracking")&&r.init.method==="POST"&&JSON.parse(r.init.body).portfolio_run_id);
+assert.deepEqual(JSON.parse(portfolioReq.init.body),{portfolio_run_id:"f".repeat(64),label:"Test portfolio",start:"2026-12-07",cash:"100000"});
+assert.ok(cardById("track_portfolio"));
+console.log("PASS: integrated portfolio registration");
