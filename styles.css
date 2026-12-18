@@ -25,7 +25,12 @@ html[data-view=tracking] aside #runform,html[data-view=tracking] aside .aside-ti
 .tracking-card{border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
 .tracking-card h3{margin:0 0 7px;font-size:17px;overflow-wrap:anywhere}
 .tracking-card p{font-size:12px;overflow-wrap:anywhere}
-.tracking-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.tracking-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.tracking-sort-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#f6f8fa}
+.tracking-sort-controls label,.tracking-sort-controls .hint{margin:0}
+.tracking-sort-controls select{width:auto;max-width:100%;margin:0}
+.tracking-sort-controls button{white-space:nowrap}
+@media(max-width:400px){.tracking-sort-controls label{flex-basis:100%}}
 .tracking-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tracking-history-panel{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);min-width:0}.tracking-history-panel h3{margin:0;font-size:14px}.tracking-history-panel .scroll{max-height:420px;overflow:auto}.tracking-history-panel thead th{position:sticky;top:0;z-index:2}.tracking-history-panel thead th:first-child{z-index:3}
 @media(max-width:800px){.tracking-inputs,.tracking-grid{grid-template-columns:repeat(2,minmax(0,1fr))}nav .nav-tab{padding:6px;font-size:11px}}

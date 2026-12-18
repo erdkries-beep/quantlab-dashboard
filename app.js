@@ -12,26 +12,19 @@ async function api(path,body){const r=await fetch(base+path,{method:body===undef
 // Display the human-readable revision, while all API and engine payloads retain
 // their exact numeric batch IDs. Cache immutable lookups only for this login.
 let revisionEpoch=0,revisionCache=new Map(),revisionPending=new Map(),revisionRetry=new Map();
-let lastHeaderRevision=null,headerBatch=-1;
-function resetRevisionLabels(){revisionEpoch++;revisionCache.clear();revisionPending.clear();revisionRetry.clear();lastHeaderRevision=null;headerBatch=-1;}
+function resetRevisionLabels(){revisionEpoch++;revisionCache.clear();revisionPending.clear();revisionRetry.clear();}
 function revisionParts(raw){
   const str=String(raw??"—"),tail=str.match(/^(.*\+actual:)([0-9]+)$/),number=tail?Number(tail[2]):/^\d+$/.test(str)?Number(str):null;
   return {id:Number.isSafeInteger(number)&&number>=0?number:null,lead:tail?tail[1]:""};
 }
 function labelRevision(node,prefix,raw,suffix=""){
   const {id,lead}=revisionParts(raw),fallback=String(raw??"—"),epoch=revisionEpoch;
-  // The marker also prevents a slow historical lookup from overwriting a new result.
-  const header=node.id==="connection"&&id!==null;
-  if(header&&id<headerBatch){node.title="서버가 이전 내부 DB 버전을 반환했습니다. 마지막 확인 버전 유지";return;}
-  if(header)headerBatch=id;
+  // The marker prevents a slow historical lookup from overwriting a new result.
   const key=epoch+"|"+prefix+"|"+fallback+"|"+suffix;node.dataset.revisionKey=key;
   node.title=id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
   const apply=label=>{
     if(epoch!==revisionEpoch||node.dataset.revisionKey!==key)return;
-    if(header){
-      if(label){lastHeaderRevision=label;node.textContent=prefix+lead+label+suffix;}
-      else node.textContent=lastHeaderRevision?prefix+lastHeaderRevision+" · 확인 중": "연결 · DB 버전 확인 중";
-    }else node.textContent=prefix+(label?lead+label:fallback)+suffix;
+    node.textContent=prefix+(label?lead+label:fallback)+suffix;
   };
   apply(revisionCache.get(id));
   if(id===null||!token||preview||revisionCache.has(id)||(revisionRetry.get(id)||0)>Date.now())return;
@@ -50,19 +43,32 @@ function labelRevision(node,prefix,raw,suffix=""){
   void pending.then(apply);
 }
 
+function showLiveDbVersion(version){
+  const {id}=revisionParts(version);
+  $("connection").textContent=id===null?"연결 · DB 버전 확인 중":"연결 · DB v"+id;
+  $("connection").title=id===null?"":"현재 일봉 DB 배치 ID "+id;
+}
+
 let marketChecking=false,marketActive=false,marketSupported=false,marketLastCheck=0;
 function clearMarketStatus(){
   marketActive=false;marketSupported=false;marketLastCheck=0;
   $("market-update").disabled=true;$("market-update").textContent="최신 일봉 업데이트";
-  $("market-latest").textContent="—";$("market-coverage").dataset.revisionKey="";$("market-coverage").textContent="API 연결 후 확인";
+  $("market-latest").textContent="—";$("market-coverage").textContent="API 연결 후 확인";
   $("market-update-status").textContent="정기 수집 일정과 무관하게 서버에서 수집할 수 있습니다.";
 }
 function renderMarketStatus(s){
   if(!s||!["idle","queued","running","succeeded","failed","busy"].includes(s.state))throw Error("일봉 갱신 API 응답 확인");
   marketSupported=true;marketActive=["queued","running"].includes(s.state);
-  $("market-latest").textContent=s.latest||catalog?.latest||"—";
-  if(s.symbols)labelRevision($("market-coverage"),"최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+(s.verified_at_latest??"—")+"/"+s.at_latest+" · DB v",s.data_version,s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"");
-  else{$("market-coverage").dataset.revisionKey="";$("market-coverage").textContent="DB 상태 확인 필요";}
+  const batch=revisionParts(s.data_version).id,previousBatch=revisionParts(catalog?.data_version).id;
+  const latestBatch=batch!==null&&(previousBatch===null||batch>=previousBatch);
+  $("market-latest").textContent=(latestBatch?s.latest:catalog?.latest)||"—";
+  if(s.symbols&&latestBatch){
+    $("market-coverage").textContent="최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+
+      (s.verified_at_latest??"—")+"/"+s.at_latest+" · DB v"+batch+
+      (s.oldest&&s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"");
+  }else if(!s.symbols||batch===null){
+    $("market-coverage").textContent="DB 상태 확인 필요";
+  }
   const error=s.last_collection_error;
   let message=marketActive?(s.stage||"대기")+" · 서버에서 실행 중":s.message||"수집 요청은 기존 정기 일정과 별개로 실행됩니다.";
   if(error&&(s.state==="failed"||error.target>s.latest))message+=" · 최근 실패: "+error.symbol+" "+error.target+" · "+error.detail;
@@ -72,13 +78,13 @@ function renderMarketStatus(s){
   $("market-update").disabled=marketActive||!token;
   // Advance dates only if they followed the previous latest session; keep custom
   // research dates and parameters intact.
-  if(catalog&&s.latest&&Number(s.data_version)>=Number(catalog.data_version)){
+  if(catalog&&s.latest&&latestBatch){
     const previous=catalog.latest;
     if($("end").value===previous||!$("end").value)$("end").value=s.latest;
     if($("tracking-start").value===previous||!$("tracking-start").value)$("tracking-start").value=s.latest;
     $("tracking-start").max=s.latest;
     catalog={...catalog,latest:s.latest,data_version:s.data_version};
-    labelRevision($("connection"),"연결 · DB v",s.data_version);
+    showLiveDbVersion(batch);
   }
 }
 async function refreshMarketStatus(force=false,submit=false){
@@ -365,14 +371,14 @@ async function login(credential=null){
     if(!Array.isArray(c.strategies)||!Array.isArray(c.symbols)||!Array.isArray(c.indicators))throw Error("API 주소의 응답이 올바르지 않습니다. /quantlab-api까지 확인하세요.");
     preview=false;openTrackHistory=null;strategySources={};
     try{const links=await api("/v1/strategy-sources");if(links?.sources&&typeof links.sources==="object")strategySources=links.sources;}catch{}
-    showCatalog(c);$("endpoint").value=base;$("token").value="";labelRevision($("connection"),"연결 · DB v",c.data_version);loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);clearMarketStatus();$("market-latest").textContent=c.latest||"—";void refreshMarketStatus(true);
+    showCatalog(c);$("endpoint").value=base;$("token").value="";showLiveDbVersion(c.data_version);loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);clearMarketStatus();$("market-latest").textContent=c.latest||"—";void refreshMarketStatus(true);
     if(!credential&&$("remember").checked&&credentialAvailable()){
       // The browser password manager, never application storage, keeps the secret.
       try{await navigator.credentials.store(new PasswordCredential({id:base,password:token,name:"Like it Quant Lab"}));}catch{}
     }
   }catch(e){
     resetRevisionLabels();token="";catalog=null;clearMarketStatus();strategySources={};$("strategy").disabled=true;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;setRunDisabled(true);
-    loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connect").open=true;
+    loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connection").title="";$("connect").open=true;
     if(credential){$("token").value="";try{await navigator.credentials.preventSilentAccess();}catch{}}
   }finally{button.disabled=false;$("disconnect").disabled=false;if(trackingView==="tracking")void loadTracking();}
 }
@@ -383,7 +389,7 @@ $("disconnect").onclick=()=>{
   if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();resetRevisionLabels();token="";base="";catalog=null;clearMarketStatus();strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
   $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
   $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;$("pin").disabled=true;$("print").disabled=true;
-  $("connection").textContent="미연결";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
+  $("connection").textContent="미연결";$("connection").title="";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
   if(navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});
   clearTracks();
 };
@@ -657,9 +663,17 @@ function visibleTracks(){
   if(!tagsReady||tagFilter===null)return tracks;
   return tracks.filter(t=>tagFilter===""?!tagsFor(t.id).length:tagsFor(t.id).includes(tagFilter));
 }
+const trackTagFilterKey=()=>"quantlab.track-tag-filter.v1:"+base;
+function rememberTagFilter(tag){
+  tagFilter=tag;
+  try{
+    if(tag===null)localStorage.removeItem(trackTagFilterKey());
+    else localStorage.setItem(trackTagFilterKey(),tag);
+  }catch{}
+}
 function chooseTag(tag){
   if(trackingBusy)return;
-  tagFilter=tag;tagEditor=null;clearTrackDrag();renderTracks();
+  rememberTagFilter(tag);tagEditor=null;clearTrackDrag();renderTracks();
 }
 function renderTagNav(){
   const nav=$("tracking-tag-filters");nav.replaceChildren();
@@ -689,6 +703,7 @@ async function loadTrackTags(){
     if(!r?.tags||typeof r.tags!=="object"||Array.isArray(r.tags))throw Error("태그 응답 확인");
     trackTags=new Map(Object.entries(r.tags).filter(([id,v])=>tracks.some(t=>t.id===id)&&Array.isArray(v)&&v.every(x=>typeof x==="string")));
     tagsReady=true;
+    try{tagFilter=localStorage.getItem(trackTagFilterKey());}catch{}
   }catch{tagFilter=null;tagEditor=null;}
 }
 async function saveTrackTags(id,tags){
@@ -716,14 +731,89 @@ function renderTrackTags(card,t){
   editor.append(input,save,cancel);card.append(editor);
 }
 const trackOrderKey=()=>"quantlab.track-order.v1:"+base;
+function rankTracks(rows,order){
+  const rank=new Map(order.map((id,i)=>[id,i]));
+  return [...rows].sort((a,b)=>(rank.get(a.id)??order.length)-(rank.get(b.id)??order.length));
+}
 function applyTrackingOrder(rows){
   try{
     const order=JSON.parse(localStorage.getItem(trackOrderKey())||"[]");
-    if(!Array.isArray(order))return rows;
-    const rank=new Map(order.filter(x=>typeof x==="string").map((id,i)=>[id,i]));
-    return [...rows].sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity));
+    return Array.isArray(order)?rankTracks(rows,order):rows;
   }catch{return rows;}
 }
+
+const trackingSortModes=new Set(Array.from($("tracking-sort-mode").options,o=>o.value));
+const trackingSortViews=new Map();
+const trackingSortKey=()=>"quantlab.track-sort.v1:"+JSON.stringify([base,tagFilter]);
+function getTrackingSort(){
+  const key=trackingSortKey();
+  if(!trackingSortViews.has(key)){
+    let stored;
+    try{stored=JSON.parse(localStorage.getItem(key));}catch{}
+    const mode=trackingSortModes.has(stored?.mode)?stored.mode:"manual";
+    const pinned=Array.isArray(stored?.pinned)?stored.pinned.filter(id=>typeof id==="string"):null;
+    trackingSortViews.set(key,{mode,pinned});
+  }
+  return trackingSortViews.get(key);
+}
+function saveTrackingSort(view){
+  const key=trackingSortKey();
+  trackingSortViews.set(key,view);
+  try{localStorage.setItem(key,JSON.stringify(view));return true;}catch{return false;}
+}
+function trackMetric(value){
+  if(typeof value!=="number"&&(typeof value!=="string"||!value.trim()))return null;
+  const number=Number(value);
+  return Number.isFinite(number)?number:null;
+}
+function trackCalmar(snapshot){
+  const cagr=trackMetric(snapshot?.cagr),mdd=trackMetric(snapshot?.mdd);
+  return cagr===null||!mdd?null:trackMetric(cagr/Math.abs(mdd));
+}
+function orderedVisibleTracks(view){
+  const rows=visibleTracks();
+  if(view.pinned)return rankTracks(rows,view.pinned);
+  if(view.mode==="manual")return rows;
+  const [field,direction]=view.mode.split("-");
+  function value(track){
+    const s=track.latest_snapshot;
+    if(field==="start")return /^\d{4}-\d{2}-\d{2}$/.test(track.start)?track.start:null;
+    if(field==="calmar")return trackCalmar(s);
+    if(field==="mdd"){const mdd=trackMetric(s?.mdd);return mdd===null?null:Math.abs(mdd);}
+    return trackMetric(s?.total_return);
+  }
+  return rows.map(track=>({track,value:value(track)}))
+    .sort((a,b)=>{
+      if(a.value===null||b.value===null)return Number(a.value===null)-Number(b.value===null);
+      const difference=field==="start"?a.value.localeCompare(b.value):a.value-b.value;
+      return direction==="desc"?-difference:difference;
+    }).map(item=>item.track);
+}
+function renderTrackingSort(view,count){
+  const select=$("tracking-sort-mode"),pin=$("tracking-sort-pin"),locked=!!view.pinned;
+  const connected=!!token&&!!catalog&&!preview;
+  select.value=view.mode;
+  select.disabled=!connected||trackingBusy||locked;
+  pin.disabled=!connected||trackingBusy||(!locked&&count<2);
+  pin.textContent=locked?"순서 고정 해제":"현재 순서 고정";
+  const group=tagFilter===null?"전체 추적":tagFilter===""?"미분류":"#"+tagFilter;
+  $("tracking-sort-scope").textContent=locked?group+" · 순서 고정됨":group;
+}
+$("tracking-sort-mode").onchange=()=>{
+  const select=$("tracking-sort-mode");
+  if(select.disabled||!trackingSortModes.has(select.value))return;
+  const saved=saveTrackingSort({mode:select.value,pinned:null});
+  clearTrackDrag();renderTracks();
+  if(!saved)trackingStatus("정렬을 이 탭에 적용했습니다. 브라우저에 저장할 수 없습니다.");
+};
+$("tracking-sort-pin").onclick=()=>{
+  if($("tracking-sort-pin").disabled)return;
+  const view=getTrackingSort(),pinned=view.pinned?null:orderedVisibleTracks(view).map(t=>t.id);
+  const saved=saveTrackingSort({mode:view.mode,pinned});
+  clearTrackDrag();renderTracks();
+  trackingStatus(saved?(pinned?"현재 필터의 카드 순서를 고정했습니다.":"카드 순서 고정을 해제했습니다."):
+    "변경을 이 탭에 적용했습니다. 브라우저에 저장할 수 없습니다.");
+};
 function rememberTrackingOrder(){
   try{localStorage.setItem(trackOrderKey(),JSON.stringify(tracks.map(t=>t.id)));return true;}catch{return false;}
 }
@@ -732,7 +822,8 @@ function clearTrackDrag(){
   for(const card of $("tracking-list").children){delete card.dataset.drop;delete card.dataset.dragging;}
 }
 function rearrangeTrack(id,targetId,after){
-  if(trackingBusy||!token||id===targetId)return false;
+  const view=getTrackingSort();
+  if(trackingBusy||!token||id===targetId||view.pinned||view.mode!=="manual")return false;
   const visible=visibleTracks(),source=visible.find(t=>t.id===id);
   if(!source||!visible.some(t=>t.id===targetId))return false;
   const ordered=visible.filter(t=>t.id!==id);
@@ -746,9 +837,11 @@ function rearrangeTrack(id,targetId,after){
   trackingStatus(saved?"추적 카드 순서를 저장했습니다.":"순서를 변경했습니다. 브라우저 저장을 사용할 수 없어 새로고침 시 초기화됩니다.");
   return true;
 }
-function trackOrderControls(card,t,index,visible){
+function trackOrderControls(card,t,index,visible,manual){
   const row=el("div",undefined,"tracking-card-head");
-  const title=el("h3",t.label),controls=el("div",undefined,"tracking-order-controls");
+  const title=el("h3",t.label);
+  if(!manual){row.append(title);return row;}
+  const controls=el("div",undefined,"tracking-order-controls");
   const grip=el("span","⠿ 드래그","tracking-grip");grip.draggable=visible.length>1&&!trackingBusy;
   grip.title="드래그하여 카드 순서 변경";grip.setAttribute("aria-label",t.label+" 순서 변경 손잡이");
   grip.ondragstart=e=>{
@@ -795,6 +888,7 @@ function trackingControls(){
   $("tracking-register").disabled=!connected||trackingBusy||!trackingReady||!$("tracking-preset").value||runBusy||saveBusy;
   $("tracking-reload").disabled=trackingBusy;
   $("tracking-tags-input").disabled=!connected||trackingBusy||!tagsReady;
+  renderTrackingSort(getTrackingSort(),visibleTracks().length);
 }
 function setView(view){
   trackingView=view;document.documentElement.dataset.view=view;$("tracking-panel").hidden=view!=="tracking";$("tracking-tags-nav").hidden=view!=="tracking";$("portfolio-panel").hidden=view!=="portfolio";
@@ -845,11 +939,13 @@ function renderTrackHistory(card,t){
 function renderTracks(){
   if(openTrackHistory&&!tracks.some(t=>t.id===openTrackHistory.id))openTrackHistory=null;
   renderTagNav();
-  const visible=visibleTracks();
+  const view=getTrackingSort(),visible=orderedVisibleTracks(view);
+  const manual=view.mode==="manual"&&!view.pinned;
+  renderTrackingSort(view,visible.length);
   if(tagEditor&&!visible.some(t=>t.id===tagEditor.id))tagEditor=null;
   const nodes=visible.map((t,index)=>{
     const card=el("article",undefined,"tracking-card"),s=t.latest_snapshot;card.dataset.trackId=t.id;
-    card.append(trackOrderControls(card,t,index,visible),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
+    card.append(trackOrderControls(card,t,index,visible,manual),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
     renderTrackTags(card,t);
     const trackVersion=el("p"),trackPrefix=(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—");
     if(s)labelRevision(trackVersion,trackPrefix+" · DB v",s.data_version);else trackVersion.textContent=trackPrefix;
@@ -857,7 +953,7 @@ function renderTracks(){
     if(t.status==="pending")card.append(el("p","최초 원장 계산 대기 · 서버에 등록됨 · 장기/복잡 전략은 PC 워커에서 한 번 계산", "hint"));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
     const g=el("div",undefined,"tracking-grid");
-    for(const [label,value,color] of [["현재 자산",usd(s?.equity),""],["누적 수익률",pct(s?.total_return),tone(s?.total_return)],["CAGR (연복리)",pct(s?.cagr),tone(s?.cagr)],["MDD (최대 낙폭)",pct(s?.mdd),tone(s?.mdd)],["당일 수익률",pct(s?.daily_return),tone(s?.daily_return)]]){
+    for(const [label,value,color] of [["현재 자산",usd(s?.equity),""],["누적 수익률",pct(s?.total_return),tone(s?.total_return)],["CAGR (연복리)",pct(s?.cagr),tone(s?.cagr)],["MDD (최대 낙폭)",pct(s?.mdd),tone(s?.mdd)],["칼마",fmt(trackCalmar(s)),""],["당일 수익률",pct(s?.daily_return),tone(s?.daily_return)]]){
       const metric=el("div",undefined,"metric");metric.append(el("small",label),el("strong",value,color));g.append(metric);
     }
     card.append(g,el("p",s?.sessions===1?"CAGR은 2거래일 이상부터 계산됩니다.":"CAGR은 추적 시작일부터의 연복리 수익률입니다. 짧은 기간에는 크게 변동할 수 있습니다.","hint"),el("p","가상 보유 "+holdingText(s?.holdings)+" · 예수금 "+usd(s?.cash)+" · 당일 매수 "+(s?.buys_today??"—")+" / 매도 "+(s?.sells_today??"—"),"hint"));
@@ -913,7 +1009,7 @@ $("tracking-form").onsubmit=e=>{e.preventDefault();if($("tracking-register").dis
   if(!b.start)throw Error("추적 시작일을 입력하세요.");
   const tags=tagsReady?parseTrackTags($("tracking-tags-input").value):[];
   trackingStatus("선택한 파라미터로 초기 성과 계산 중…");
-  const r=await api("/v1/tracking",b);tracks.push(r);rememberTrackingOrder();tagFilter=null;
+  const r=await api("/v1/tracking",b);tracks.push(r);rememberTrackingOrder();rememberTagFilter(null);
   if(tags.length){
     try{await saveTrackTags(r.id,tags);}catch(e){tagEditor={id:r.id,value:$("tracking-tags-input").value};trackingStatus("추적은 등록됐지만 태그 저장 실패 · 카드에서 다시 저장하세요.", "error");return;}
   }
