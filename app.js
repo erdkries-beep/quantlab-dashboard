@@ -21,27 +21,29 @@ function labelRevision(node,prefix,raw,suffix="",live=false){
   const {id,lead}=revisionParts(raw),fallback=String(raw??"—"),epoch=revisionEpoch;
   // The marker prevents a slow historical lookup from overwriting a new result.
   const key=epoch+"|"+live+"|"+prefix+"|"+fallback+"|"+suffix;node.dataset.revisionKey=key;
-  node.title=live?"한국시간 반영일 · 당일 데이터 변경 건수":id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
+  node.title=live?"한국시간 수집일 · 최신 거래일에 처음 수집한 일봉 수":id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
+  const cacheKey=live?"daily:"+id:id;
   const apply=label=>{
     if(epoch!==revisionEpoch||node.dataset.revisionKey!==key)return;
     if(live){
-      const m=label?.match(/^\d+\.(\d{6})-(\d+)$/);
-      node.textContent=m?prefix+"20"+m[1]+"-"+m[2]+suffix:prefix+"확인 중"+suffix;
+      node.textContent=prefix+(label||"확인 중")+suffix;
     }else node.textContent=prefix+(label?lead+label:fallback)+suffix;
   };
-  apply(revisionCache.get(id));
-  if(id===null||!token||preview||revisionCache.has(id)||(revisionRetry.get(id)||0)>Date.now())return;
-  let pending=revisionPending.get(id);
+  apply(revisionCache.get(cacheKey));
+  if(id===null||!token||preview||revisionCache.has(cacheKey)||(revisionRetry.get(cacheKey)||0)>Date.now())return;
+  let pending=revisionPending.get(cacheKey);
   if(!pending){
-    pending=api("/v1/data-revision/"+id).then(r=>{
+    pending=api((live?"/v1/daily-collection/":"/v1/data-revision/")+id).then(r=>{
       if(epoch!==revisionEpoch)return null;
-      const label=r?.batch_id===id&&typeof r.revision==="string"&&/^\d+\.\d{6}-\d+$/.test(r.revision)?r.revision:null;
-      if(label){revisionCache.set(id,label);revisionRetry.delete(id);}
-      else revisionRetry.set(id,Date.now()+60000);
+      const value=live?r?.label:r?.revision;
+      const valid=live?/^\d{8}-[1-9]\d*$/:/^\d+\.\d{6}-\d+$/;
+      const label=r?.batch_id===id&&typeof value==="string"&&valid.test(value)?value:null;
+      if(label){revisionCache.set(cacheKey,label);revisionRetry.delete(cacheKey);}
+      else revisionRetry.set(cacheKey,Date.now()+60000);
       return label;
-    }).catch(()=>{if(epoch===revisionEpoch)revisionRetry.set(id,Date.now()+60000);return null;})
-      .finally(()=>{if(epoch===revisionEpoch)revisionPending.delete(id);});
-    revisionPending.set(id,pending);
+    }).catch(()=>{if(epoch===revisionEpoch)revisionRetry.set(cacheKey,Date.now()+60000);return null;})
+      .finally(()=>{if(epoch===revisionEpoch)revisionPending.delete(cacheKey);});
+    revisionPending.set(cacheKey,pending);
   }
   void pending.then(apply);
 }
