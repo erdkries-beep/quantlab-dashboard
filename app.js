@@ -574,7 +574,7 @@ function setChartCursor(i,source){
 }
 function plot(id,series,definitions,log=false,format=fmt){
   const box=$(id),W=Math.max(120,box.clientWidth),H=box.clientHeight||180,P=58,R=12,T=10,B=20,iw=W-P-R,ih=H-T-B;
-  const n=series.length,r=id==="comparison"?pins[0]:id==="pf-equity"?null:active,valid=v=>v!=null&&Number.isFinite(v)&&(!log||v>0);
+  const n=series.length,r=id==="comparison"?pins[0]:id.startsWith("pf-")?null:active,valid=v=>v!=null&&Number.isFinite(v)&&(!log||v>0);
   let min=Infinity,max=-Infinity;
   for(const d of definitions)for(const s of series){const v=d.get(s);if(valid(v)){min=Math.min(min,v);max=Math.max(max,v);}}
   if(!n||!Number.isFinite(min)){box.replaceChildren(el("p","데이터 없음","hint"));return;}
@@ -887,6 +887,8 @@ function trackingControls(){
   $("tracking-source").disabled=!connected||trackingBusy||!trackingReady;
   $("tracking-register").disabled=!connected||trackingBusy||!trackingReady||!$("tracking-preset").value||runBusy||saveBusy;
   $("tracking-reload").disabled=trackingBusy;
+  $("portfolio-track-submit").disabled=!connected||trackingBusy||runBusy||saveBusy;
+  $("portfolio-track-tags").disabled=!connected||trackingBusy||!tagsReady;
   $("tracking-tags-input").disabled=!connected||trackingBusy||!tagsReady;
   renderTrackingSort(getTrackingSort(),visibleTracks().length);
 }
@@ -896,6 +898,7 @@ function setView(view){
   if(view==="research"){charts();compare();}if(view==="portfolio"&&typeof portfolioRefresh==="function")portfolioRefresh();
 }
 function clearTracks(){
+  for(const id of ["portfolio-track-run","portfolio-track-name","portfolio-track-start","portfolio-track-tags"]){if($(id))$(id).value="";}if($("portfolio-track-cash"))$("portfolio-track-cash").value="100000";
   clearTrackDrag();tracks=[];trackingReady=false;trackTags=new Map();tagsReady=false;tagFilter=null;tagEditor=null;$("tracking-tags-input").value="";select("tracking-preset",[{id:"",label:"API 연결 필요"}]);
   $("tracking-cash").value="—";openTrackHistory=null;$("tracking-list").replaceChildren();
   trackingStatus("연구 API에 연결하세요.");trackingControls();renderTagNav();
@@ -920,6 +923,7 @@ async function loadTracking(){
     const choices=catalog.strategies.map(s=>({id:s.id,label:(s.saved?"내 프리셋 · ":"기본 · ")+s.label}));
     select("tracking-preset",choices.length?choices:[{id:"",label:"전략이 없습니다"}],$("tracking-preset").value);
     $("tracking-start").max=catalog.latest;if(!$("tracking-start").value)$("tracking-start").value=catalog.latest;
+    if(!$("portfolio-track-start").value)$("portfolio-track-start").value=catalog.latest;
     tracks=applyTrackingOrder((await api("/v1/tracking")).tracks);await loadTrackTags();await trackingOptions();
     trackingStatus(choices.length?"기본 또는 개인 프리셋과 시작일을 선택하세요.":"등록 가능한 전략이 없습니다.");
   });
@@ -952,6 +956,10 @@ function renderTracks(){
     card.append(trackVersion);
     if(t.status==="pending")card.append(el("p","최초 원장 계산 대기 · 서버에 등록됨 · 장기/복잡 전략은 PC 워커에서 한 번 계산", "hint"));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
+    if(t.symbol==="portfolio"){
+      card.append(el("p","통합 포트폴리오 · 독립 가상 원장","hint"));
+      if(s)card.append(el("p","Calmar "+fmt(s.calmar)+" · 현재 언더워터 "+(s.current_drawdown_sessions??"—")+"일 · 최장 "+(s.longest_drawdown_sessions??"—")+"일 · 현금 "+pct(Number(s.cash)/Number(s.equity)),"hint"));
+    }
     const g=el("div",undefined,"tracking-grid");
     for(const [label,value,color] of [["현재 자산",usd(s?.equity),""],["누적 수익률",pct(s?.total_return),tone(s?.total_return)],["CAGR (연복리)",pct(s?.cagr),tone(s?.cagr)],["MDD (최대 낙폭)",pct(s?.mdd),tone(s?.mdd)],["칼마",fmt(trackCalmar(s)),""],["당일 수익률",pct(s?.daily_return),tone(s?.daily_return)]]){
       const metric=el("div",undefined,"metric");metric.append(el("small",label),el("strong",value,color));g.append(metric);
@@ -1004,6 +1012,14 @@ $("nav-research").onclick=()=>setView("research");
 $("nav-tracking").onclick=()=>{setView("tracking");void loadTracking();};
 $("tracking-reload").onclick=loadTracking;
 $("tracking-preset").onchange=()=>trackingTask(trackingOptions);
+$("portfolio-track-form").onsubmit=e=>{e.preventDefault();if($("portfolio-track-submit").disabled)return;return trackingTask(async()=>{
+  const b={portfolio_run_id:$("portfolio-track-run").value.trim(),label:$("portfolio-track-name").value.trim(),start:$("portfolio-track-start").value,cash:$("portfolio-track-cash").value};
+  if(!/^[a-f0-9]{64}$/.test(b.portfolio_run_id)||!b.label||!b.start||!Number.isFinite(Number(b.cash))||Number(b.cash)<1)throw Error("실행 ID, 이름, 시작일, 초기 자산을 확인하세요.");
+  const tags=tagsReady?parseTrackTags($("portfolio-track-tags").value):[];
+  const r=await api("/v1/tracking",b);tracks.push(r);rememberTrackingOrder();tagFilter=null;
+  if(tags.length)try{await saveTrackTags(r.id,tags);}catch(err){tagEditor={id:r.id,value:$("portfolio-track-tags").value};trackingStatus("추적 등록 완료 · 태그는 카드에서 다시 저장하세요.","error");return;}
+  $("portfolio-track-tags").value="";trackingStatus("통합 추적 등록 완료 · 최초 원장 준비 대기");
+});};
 $("tracking-form").onsubmit=e=>{e.preventDefault();if($("tracking-register").disabled)return;return trackingTask(async()=>{
   const b={preset_id:$("tracking-preset").value,start:$("tracking-start").value,source:$("tracking-source").value};
   if(!b.start)throw Error("추적 시작일을 입력하세요.");
