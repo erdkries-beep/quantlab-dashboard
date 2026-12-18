@@ -17,14 +17,17 @@ function revisionParts(raw){
   const str=String(raw??"—"),tail=str.match(/^(.*\+actual:)([0-9]+)$/),number=tail?Number(tail[2]):/^\d+$/.test(str)?Number(str):null;
   return {id:Number.isSafeInteger(number)&&number>=0?number:null,lead:tail?tail[1]:""};
 }
-function labelRevision(node,prefix,raw,suffix=""){
+function labelRevision(node,prefix,raw,suffix="",live=false){
   const {id,lead}=revisionParts(raw),fallback=String(raw??"—"),epoch=revisionEpoch;
   // The marker prevents a slow historical lookup from overwriting a new result.
-  const key=epoch+"|"+prefix+"|"+fallback+"|"+suffix;node.dataset.revisionKey=key;
+  const key=epoch+"|"+live+"|"+prefix+"|"+fallback+"|"+suffix;node.dataset.revisionKey=key;
   node.title=id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
   const apply=label=>{
     if(epoch!==revisionEpoch||node.dataset.revisionKey!==key)return;
-    node.textContent=prefix+(label?lead+label:fallback)+suffix;
+    if(live){
+      const m=label?.match(/^\d+\.(\d{6})-(\d+)$/);
+      node.textContent=m?prefix+"20"+m[1]+"-"+m[2]+suffix:prefix+"확인 중"+suffix;
+    }else node.textContent=prefix+(label?lead+label:fallback)+suffix;
   };
   apply(revisionCache.get(id));
   if(id===null||!token||preview||revisionCache.has(id)||(revisionRetry.get(id)||0)>Date.now())return;
@@ -44,16 +47,14 @@ function labelRevision(node,prefix,raw,suffix=""){
 }
 
 function showLiveDbVersion(version){
-  const {id}=revisionParts(version);
-  $("connection").textContent=id===null?"연결 · DB 버전 확인 중":"연결 · DB v"+id;
-  $("connection").title=id===null?"":"현재 일봉 DB 배치 ID "+id;
+  labelRevision($("connection"),"연결 · DB ",version,"",true);
 }
 
 let marketChecking=false,marketActive=false,marketSupported=false,marketLastCheck=0;
 function clearMarketStatus(){
   marketActive=false;marketSupported=false;marketLastCheck=0;
   $("market-update").disabled=true;$("market-update").textContent="최신 일봉 업데이트";
-  $("market-latest").textContent="—";$("market-coverage").textContent="API 연결 후 확인";
+  $("market-latest").textContent="—";$("market-coverage").dataset.revisionKey="";$("market-coverage").textContent="API 연결 후 확인";
   $("market-update-status").textContent="정기 수집 일정과 무관하게 서버에서 수집할 수 있습니다.";
 }
 function renderMarketStatus(s){
@@ -63,10 +64,11 @@ function renderMarketStatus(s){
   const latestBatch=batch!==null&&(previousBatch===null||batch>=previousBatch);
   $("market-latest").textContent=(latestBatch?s.latest:catalog?.latest)||"—";
   if(s.symbols&&latestBatch){
-    $("market-coverage").textContent="최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+
-      (s.verified_at_latest??"—")+"/"+s.at_latest+" · DB v"+batch+
-      (s.oldest&&s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"");
+    labelRevision($("market-coverage"),"최신 날짜 보유 "+s.at_latest+"/"+s.symbols+"종목 · Nasdaq 확정 "+
+      (s.verified_at_latest??"—")+"/"+s.at_latest+" · DB ",batch,
+      s.oldest&&s.oldest!==s.latest?" · 일부 종목 "+s.oldest+"까지":"",true);
   }else if(!s.symbols||batch===null){
+    $("market-coverage").dataset.revisionKey="";
     $("market-coverage").textContent="DB 상태 확인 필요";
   }
   const error=s.last_collection_error;
