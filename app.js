@@ -575,19 +575,28 @@ function setChartCursor(i,source){
   source.tip.style.left=Math.max(4,Math.min(source.W-width-4,left))+"px";
 }
 function plot(id,series,definitions,log=false,format=fmt){
-  const box=$(id),W=Math.max(120,box.clientWidth),H=box.clientHeight||180,P=58,R=12,T=10,B=20,iw=W-P-R,ih=H-T-B;
+  const box=$(id),W=Math.max(120,box.clientWidth),H=box.clientHeight||180,R=12,T=10,B=20,ih=H-T-B;
+  const portfolio=id.startsWith("pf-");
   const n=series.length,r=id==="comparison"?pins[0]:id.startsWith("pf-")?null:active,valid=v=>v!=null&&Number.isFinite(v)&&(!log||v>0);
   let min=Infinity,max=-Infinity;
   for(const d of definitions)for(const s of series){const v=d.get(s);if(valid(v)){min=Math.min(min,v);max=Math.max(max,v);}}
   if(!n||!Number.isFinite(min)){box.replaceChildren(el("p","데이터 없음","hint"));return;}
   if(min===max){min=log?min*.9:min-1;max=log?max*1.1:max+1;}
   const transform=v=>log?Math.log(v):v,low=transform(min),high=transform(max);
-  const x=i=>P+iw*i/Math.max(1,n-1),y=v=>T+ih*(1-(transform(v)-low)/(high-low));
   const g=svg("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":id});
-  for(let i=0;i<=4;i++){
+  const ticks=Array.from({length:5},(_,i)=>{
     const v=low+(high-low)*i/4,yy=T+ih*(1-i/4);
-    g.append(svg("line",{x1:P,x2:W-R,y1:yy,y2:yy,stroke:"#e5eaf0"}));
-    const t=svg("text",{x:P-5,y:yy+3,"text-anchor":"end"});t.textContent=format(log?Math.exp(v):v);g.append(t);
+    const t=svg("text",{x:0,y:yy+3,"text-anchor":"end"});
+    t.textContent=format(log?Math.exp(v):v);g.append(t);
+    return {t,yy};
+  });
+  box.replaceChildren(g);
+  const maxLabel=portfolio?Math.max(...ticks.map(({t})=>t.getComputedTextLength()||t.textContent.length*8)):0;
+  const P=portfolio?Math.max(58,Math.ceil(maxLabel)+12):58,iw=Math.max(1,W-P-R);
+  const x=i=>P+iw*i/Math.max(1,n-1),y=v=>T+ih*(1-(transform(v)-low)/(high-low));
+  for(const {t,yy} of ticks){
+    t.setAttribute("x",P-5);
+    g.insertBefore(svg("line",{x1:P,x2:W-R,y1:yy,y2:yy,stroke:"#e5eaf0"}),t);
   }
   for(let i=0;i<=4;i++){
     const j=Math.round((n-1)*i/4);
@@ -603,8 +612,8 @@ function plot(id,series,definitions,log=false,format=fmt){
     }
     g.append(svg("path",{d:path,fill:"none",stroke:d.color,"stroke-width":d.width||1.5,"stroke-linejoin":"round"}));
   }
-  box.replaceChildren(g);
-  if(id==="comparison"||id==="pf-equity")return;
+  if(id==="comparison")return;
+  if(portfolio)box.style.position="relative";
   const line=svg("line",{x1:P,x2:P,y1:T,y2:H-B,stroke:"#637f9d","stroke-dasharray":"3 3",visibility:"hidden","pointer-events":"none"});g.append(line);
   const points=definitions.map(d=>{
     const dot=svg("circle",{r:3.5,fill:d.color,stroke:"#fff","stroke-width":1.5,visibility:"hidden","pointer-events":"none"});g.append(dot);return {dot,d};
@@ -616,24 +625,47 @@ function plot(id,series,definitions,log=false,format=fmt){
     row.append(label,value);tip.append(row);return {d,value};
   });
   box.append(tip);
-  const c={line,points,tip,tipDate,tipRows,x,y,valid,W};cursors.push(c);
+  const c={line,points,tip,tipDate,tipRows,x,y,valid,W};if(!portfolio)cursors.push(c);
+  let localIndex=-1;
+  function moveCursor(i){
+    if(!portfolio){setChartCursor(i,c);return;}
+    if(i===localIndex)return;
+    localIndex=i;
+    const s=series[i],xx=x(i);
+    for(const attr of ["x1","x2"])line.setAttribute(attr,xx);
+    line.setAttribute("visibility","visible");
+    for(const {dot,d} of points){
+      const v=d.get(s);dot.setAttribute("visibility",valid(v)?"visible":"hidden");
+      if(valid(v)){dot.setAttribute("cx",xx);dot.setAttribute("cy",y(v));}
+    }
+    tipDate.textContent=s.session;
+    for(const {d,value} of tipRows)value.textContent=d.tooltip(d.get(s));
+    tip.hidden=false;
+    const width=tip.offsetWidth||0,left=xx<W/2?xx+8:xx-width-8;
+    tip.style.left=Math.max(4,Math.min(W-width-4,left))+"px";
+  }
+  function hideCursor(){
+    if(!portfolio){if(cursorSource===c)clearChartCursor();return;}
+    localIndex=-1;tip.hidden=true;line.setAttribute("visibility","hidden");
+    for(const {dot} of points)dot.setAttribute("visibility","hidden");
+  }
   g.setAttribute("tabindex","0");g.setAttribute("aria-label",definitions.map(d=>d.label).join(" 및 ")+" 차트 · 좌우 방향키로 거래일 선택");
   g.setAttribute("class","interactive-chart");
   function pointer(e){
     const rect=g.getBoundingClientRect();if(!rect.width)return;
     const i=Math.max(0,Math.min(n-1,Math.round(((e.clientX-rect.left)/rect.width*W-P)/iw*(n-1))));
-    setChartCursor(i,c);
+    moveCursor(i);
   }
   g.addEventListener("pointermove",pointer);
   g.addEventListener("pointerdown",pointer);
-  for(const event of ["pointerleave","pointercancel","blur"])g.addEventListener(event,()=>{if(cursorSource===c)clearChartCursor();});
-  g.addEventListener("focus",()=>{if(cursorIndex<0)setChartCursor(n-1,c);});
+  for(const event of ["pointerleave","pointercancel","blur"])g.addEventListener(event,hideCursor);
+  g.addEventListener("focus",()=>{if((portfolio?localIndex:cursorIndex)<0)moveCursor(n-1);});
   g.addEventListener("keydown",e=>{
-    if(e.key==="Escape"){clearChartCursor();return;}
+    if(e.key==="Escape"){if(portfolio)hideCursor();else clearChartCursor();return;}
     if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
     e.preventDefault();
-    const current=cursorIndex<0?n-1:cursorIndex,i=e.key==="Home"?0:e.key==="End"?n-1:Math.max(0,Math.min(n-1,current+(e.key==="ArrowLeft"?-1:1)));
-    setChartCursor(i,c);
+    const activeIndex=portfolio?localIndex:cursorIndex,current=activeIndex<0?n-1:activeIndex,i=e.key==="Home"?0:e.key==="End"?n-1:Math.max(0,Math.min(n-1,current+(e.key==="ArrowLeft"?-1:1)));
+    moveCursor(i);
   });
 }
 function charts(){
