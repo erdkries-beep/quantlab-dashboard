@@ -88,8 +88,8 @@ function pfRender(r){
  table("pf-years",["연도","수익률","MDD","기말 자산"],r.years.map(y=>[y.period,pct(y.return),pct(y.mdd),usd(y.final_equity)]));
  const keys=Object.keys(r.portfolio_series[0]?.sleeves||{});
  table("pf-flows",["전략","이관 횟수","총 이관액","목표 미달일"],keys.map(k=>[k,m.transfer_counts?.[k]||0,usd(m.transfer_amounts?.[k]||0),m.below_target_sessions?.[k]||0]));
- plot("pf-equity",r.series,[{get:s=>Number(s.equity),color:"#263a68",width:1.8}],true,fmt);
- plot("pf-drawdown",r.series,[{get:s=>Number(s.dd),color:"#a64c4c",width:1.7}],false,pct);
+ plot("pf-equity",r.series,[{label:"총 평가액 (USD)",get:s=>chartNumber(s.equity),color:"#263a68",width:1.8,tooltip:usd}],true,usd);
+ plot("pf-drawdown",r.series,[{label:"고점 대비 낙폭",get:s=>chartNumber(s.dd),color:"#a64c4c",width:1.7,tooltip:pct}],false,pct);
  const last=r.portfolio_series.at(-1),total=Number(r.series.at(-1)?.equity);
  table("pf-weights",["전략","목표 비중","실제 비중","평가액","내부 현금"],Object.entries(last?.sleeves||{}).map(([k,v])=>[k,pct(Number(last.target_weights[k])),pct(Number(v.equity)/total),usd(v.equity),usd(v.cash)]).concat(last&&total>0?[["미배정 현금","—",pct(Number(last.unallocated)/total),usd(last.unallocated),usd(last.unallocated)]]:[]));
  table("pf-recent-flows",["일자","전략","자금 이동","조건"],r.portfolio_series.flatMap(x=>x.transfers.map(t=>[x.session,t.sleeve,usd(t.amount),t.policy||"증액"])).slice(-30).reverse());
