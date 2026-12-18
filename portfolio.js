@@ -77,6 +77,9 @@ function pfBody(){
 function pfRender(r){
  if(r.config?.spec?.strategy!=="portfolio"||!r.portfolio_series)throw Error("통합 포트폴리오 결과가 아닙니다.");
  pfReport=r;$("pf-result").hidden=false;
+ $("pf-report-label").textContent=r.tracking_id?"데일리 가상 추적 · "+r.label:"백테스트 · 개별 실행 ID "+r.id;
+ $("pf-track").hidden=!!r.tracking_id||!!r.tracking_origin_run_id;
+ 
  const m=r.metrics;
  const sources=$("pf-sources");sources.replaceChildren();
  if(r.selection?.effective_start!==r.selection?.requested_start)sources.append(el("p","전체 시작일 조정: "+r.selection.requested_start+" → "+r.selection.effective_start,"hint"));
@@ -86,6 +89,12 @@ function pfRender(r){
  const keys=Object.keys(r.portfolio_series[0]?.sleeves||{});
  table("pf-flows",["전략","이관 횟수","총 이관액","목표 미달일"],keys.map(k=>[k,m.transfer_counts?.[k]||0,usd(m.transfer_amounts?.[k]||0),m.below_target_sessions?.[k]||0]));
  plot("pf-equity",r.series,[{get:s=>Number(s.equity),color:"#263a68",width:1.8}],true,fmt);
+ plot("pf-drawdown",r.series,[{get:s=>Number(s.dd),color:"#a64c4c",width:1.7}],false,pct);
+ const last=r.portfolio_series.at(-1),total=Number(r.series.at(-1)?.equity);
+ table("pf-weights",["전략","목표 비중","실제 비중","평가액","내부 현금"],Object.entries(last?.sleeves||{}).map(([k,v])=>[k,pct(Number(last.target_weights[k])),pct(Number(v.equity)/total),usd(v.equity),usd(v.cash)]).concat(last&&total>0?[["미배정 현금","—",pct(Number(last.unallocated)/total),usd(last.unallocated),usd(last.unallocated)]]:[]));
+ table("pf-recent-flows",["일자","전략","자금 이동","조건"],r.portfolio_series.flatMap(x=>x.transfers.map(t=>[x.session,t.sleeve,usd(t.amount),t.policy||"증액"])).slice(-30).reverse());
+ table("pf-months",["월","수익률","MDD"],(r.months||[]).map(m=>[m.period,pct(m.return),pct(m.mdd)]));
+ 
 }
 async function pfLoad(id){
  const report=await api("/v1/jobs/"+id+"/result");pfRender(report);pfStatus("완료 · "+id);
@@ -110,6 +119,14 @@ $("pf-run").onclick=async()=>{
 };
 $("pf-cancel").onclick=async()=>{if(pfActiveJob)try{await api("/v1/jobs/"+pfActiveJob+"/cancel",{});pfStatus("취소 요청");}catch(e){pfStatus(e.message);}};
 $("pf-load").onclick=async()=>{try{const id=$("pf-job-id").value.trim();if(!/^[a-f0-9]{32}$/.test(id))throw Error("32자리 Job ID 확인");await pfLoad(id);}catch(e){pfStatus(e.message);}};
+$("pf-track").onclick=()=>{
+ if(!token||!catalog||preview||!pfReport||pfReport.tracking_id)return;
+ $("portfolio-track-run").value=pfReport.id;
+ $("portfolio-track-name").value=pfReport.label||"통합 포트폴리오";
+ $("portfolio-track-start").value=catalog.latest;
+ $("portfolio-track-register-panel").open=true;
+ setView("tracking");void loadTracking();
+};
 $("pf-download").onclick=()=>{if(pfReport)csv("quantlab-portfolio-daily.csv",pfReport.portfolio_series.flatMap(r=>Object.entries(r.sleeves).map(([k,v])=>({session:r.session,sleeve:k,equity:v.equity,cash:v.cash,target:r.target_weights[k],unallocated:r.unallocated,transfer:r.transfers.filter(x=>x.sleeve===k).reduce((a,x)=>a+Number(x.amount),0)}))));};
 pfAdd({key:"IBS",strategy:"ibs",weight:45});pfAdd({key:"위대리",strategy:"wtr",weight:10,increase:"cash",decrease:"normalized",min_decrease_days:0});
 portfolioRefresh();
