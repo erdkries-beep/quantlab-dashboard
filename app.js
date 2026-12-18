@@ -21,7 +21,7 @@ function labelRevision(node,prefix,raw,suffix="",live=false){
   const {id,lead}=revisionParts(raw),fallback=String(raw??"—"),epoch=revisionEpoch;
   // The marker prevents a slow historical lookup from overwriting a new result.
   const key=epoch+"|"+live+"|"+prefix+"|"+fallback+"|"+suffix;node.dataset.revisionKey=key;
-  node.title=id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
+  node.title=live?"한국시간 반영일 · 당일 데이터 변경 건수":id===null?"":"정확한 데이터 버전 ID: "+fallback+" · 표시 날짜는 한국시간 반영일";
   const apply=label=>{
     if(epoch!==revisionEpoch||node.dataset.revisionKey!==key)return;
     if(live){
