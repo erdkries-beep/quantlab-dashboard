@@ -965,6 +965,7 @@ async function loadTracking(){
   });
 }
 const holdingText=h=>Object.entries(h||{}).map(([symbol,n])=>symbol+" "+String(n)+"주").join(" · ")||"없음";
+let trackHistoryDbObserver;
 function renderTrackHistory(card,t){
   const panel=el("section",undefined,"tracking-history-panel");
   panel.id="tracking-history-"+t.id;panel.setAttribute("aria-label",t.label+" 일별 기록");
@@ -972,11 +973,29 @@ function renderTrackHistory(card,t){
   close.type="button";close.onclick=()=>trackingTask(async()=>{openTrackHistory=null;});
   head.append(el("h3",t.label+" · 일별 기록"),close);
   const scroll=el("div",undefined,"scroll"),grid=el("table");
-  table(grid,["거래일","자산","당일 수익률","누적 수익률","CAGR","MDD","보유","예수금"],openTrackHistory.rows.map(x=>[x.session,usd(x.equity),pct(x.daily_return),pct(x.total_return),pct(x.cagr),pct(x.mdd),holdingText(x.holdings),usd(x.cash)]));
+  const dbCells=[];
+  table(grid,["거래일","자산","당일 수익률","누적 수익률","CAGR","MDD","보유","예수금","DB"],openTrackHistory.rows.map(x=>{
+    const db=el("span",revisionParts(x.data_version).id===null?"—":"확인 중");
+    if(revisionParts(x.data_version).id!==null)dbCells.push([db,x.data_version]);
+    return [x.session,usd(x.equity),pct(x.daily_return),pct(x.total_return),pct(x.cagr),pct(x.mdd),holdingText(x.holdings),usd(x.cash),db];
+  }));
+  if(typeof IntersectionObserver!=="undefined"){
+    const versions=new Map(dbCells);
+    const observer=new IntersectionObserver(entries=>{
+      for(const {isIntersecting,target} of entries){
+        if(!isIntersecting||!target.isConnected||!versions.has(target))continue;
+        labelRevision(target,"",versions.get(target),"",true);
+        versions.delete(target);observer.unobserve(target);
+      }
+    });
+    trackHistoryDbObserver=observer;
+    for(const [db] of dbCells)observer.observe(db);
+  }else for(const [db,version] of dbCells)labelRevision(db,"",version,"",true);
   scroll.append(grid);panel.append(head,el("p","최근 90개 갱신 기록 · 등록 전 일자는 성과 리포트에서 확인","hint"),scroll);
   card.append(panel);
 }
 function renderTracks(){
+  trackHistoryDbObserver?.disconnect();trackHistoryDbObserver=null;
   if(openTrackHistory&&!tracks.some(t=>t.id===openTrackHistory.id))openTrackHistory=null;
   renderTagNav();
   const view=getTrackingSort(),visible=orderedVisibleTracks(view);
@@ -988,7 +1007,7 @@ function renderTracks(){
     card.append(trackOrderControls(card,t,index,visible,manual),el("p",t.symbol+" / "+t.signal_symbol+" · "+t.start+" 시작 · 초기 "+usd(t.cash)+" · "+t.source,"hint"));
     renderTrackTags(card,t);
     const trackVersion=el("p"),trackPrefix=(t.enabled?"자동 갱신 ON":"일시중지")+" · 마지막 성공 "+(t.last_session||"—");
-    if(s)labelRevision(trackVersion,trackPrefix+" · DB v",s.data_version);else trackVersion.textContent=trackPrefix;
+    if(s&&revisionParts(s.data_version).id!==null)labelRevision(trackVersion,trackPrefix+" · DB ",s.data_version,"",true);else trackVersion.textContent=trackPrefix;
     card.append(trackVersion);
     if(t.status==="pending")card.append(el("p","최초 원장 계산 대기 · 서버에 등록됨 · 장기/복잡 전략은 PC 워커에서 한 번 계산", "hint"));
     if(t.status==="error")card.append(el("p","갱신 실패 ("+(t.target||"—")+") · "+t.error+" · 직전 성과 유지","track-error"));
