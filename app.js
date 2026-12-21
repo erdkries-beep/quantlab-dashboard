@@ -360,50 +360,111 @@ async function updateOptions(){if(!catalog)return;const seq=++optionSeq;setRunDi
 function readEndpoint(value){let raw=value.trim();const copied=raw.match(/(?:API\s*주소|HTTPS\s*API\s*주소)\s*:\s*(https:\/\/[^\s]+)/i);if(copied)raw=copied[1];const url=new URL(raw);if(url.username||url.password||url.search||url.hash||!["/","/quantlab-api","/quantlab-api/"].includes(url.pathname)||url.protocol!=="https:")throw Error("HTTPS API 주소를 /quantlab-api까지 정확히 입력하세요.");return url.origin+url.pathname.replace(/\/+$/,"");}
 function readToken(value){let raw=value.trim();const copied=raw.match(/접근\s*토큰\s*:\s*(\S+)/);if(copied)raw=copied[1];raw=raw.replace(/^Bearer\s+/i,"").trim();if(!raw||raw.length<32||/\s/.test(raw))throw Error("접속 정보의 접근 토큰 값만 복사해 붙여 넣으세요.");return raw;}
 function loginStatus(message,state){const box=$("login-status");box.textContent=message;box.dataset.state=state;}
-const REMEMBER_PREF="quantlab.browser-credential-preference.v1";
-function readRemember(){try{return localStorage.getItem(REMEMBER_PREF)!=="off";}catch{return true;}}
-function writeRemember(){try{localStorage.setItem(REMEMBER_PREF,$("remember").checked?"on":"off");}catch{}}
-function credentialAvailable(){return !!(window.PasswordCredential&&navigator.credentials);}
-async function login(credential=null){
-  const button=$("login");if(button.disabled||runBusy||saveBusy||trackingBusy||historyBusy)return;button.disabled=true;$("disconnect").disabled=true;
+// QuantLab device login does not use the origin-wide browser password API.
+// Only the research token is stored, for up to 30 days, in this browser.
+const QUANTLAB_DEVICE_DB="quantlab-research-device-login-v1";
+const QUANTLAB_DEVICE_TTL=30*864e5;
+let loginIntent=0;
+function quantLabLoginRecord(action,record){
+  return new Promise((resolve,reject)=>{
+    if(!globalThis.indexedDB||!globalThis.crypto?.subtle){reject(Error("Device storage unavailable"));return;}
+    const opening=indexedDB.open(QUANTLAB_DEVICE_DB,1);
+    opening.onupgradeneeded=()=>opening.result.createObjectStore("connection");
+    opening.onerror=()=>reject(opening.error);
+    opening.onblocked=()=>reject(Error("Device storage blocked"));
+    opening.onsuccess=()=>{
+      const db=opening.result;
+      try{
+        const tx=db.transaction("connection",action==="get"?"readonly":"readwrite");
+        const records=tx.objectStore("connection");
+        const request=action==="get"?records.get("research"):action==="put"?records.put(record,"research"):records.delete("research");
+        tx.oncomplete=()=>{db.close();resolve(request.result);};
+        tx.onabort=()=>{db.close();reject(tx.error??Error("Device storage aborted"));};
+      }catch(error){db.close();reject(error);}
+    };
+  });
+}
+function quantLabLoginBinding(endpoint,expires){
+  return new TextEncoder().encode(JSON.stringify([QUANTLAB_DEVICE_DB,endpoint,expires]));
+}
+async function storeQuantLabLogin(endpoint,secret){
+  const expires=Date.now()+QUANTLAB_DEVICE_TTL;
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const bytes=new TextEncoder().encode(secret);
+  try{
+    const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:quantLabLoginBinding(endpoint,expires)},key,bytes);
+    await quantLabLoginRecord("put",{endpoint,expires,key,iv,ciphertext});
+  }finally{bytes.fill(0);}
+}
+async function forgetQuantLabLogin(){
+  if(globalThis.indexedDB&&globalThis.crypto?.subtle)await quantLabLoginRecord("delete");
+}
+async function readQuantLabLogin(){
+  const record=await quantLabLoginRecord("get");
+  if(!record||!Number.isFinite(record.expires)||record.expires<=Date.now()||record.expires>Date.now()+QUANTLAB_DEVICE_TTL)return null;
+  if(readEndpoint(record.endpoint)!==record.endpoint)return null;
+  const bytes=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:record.iv,additionalData:quantLabLoginBinding(record.endpoint,record.expires)},record.key,record.ciphertext));
+  try{return {endpoint:record.endpoint,token:readToken(new TextDecoder().decode(bytes))};}finally{bytes.fill(0);}
+}
+async function login(device=null, attempt=++loginIntent){
+  if(attempt!==loginIntent)return;
+  const button=$("login");if(button.disabled||runBusy||saveBusy||trackingBusy||historyBusy)return;button.disabled=true;$("disconnect").disabled=true;$("remember").disabled=true;
   loginStatus("서버 연결 확인 중…","pending");
   clearTracks();resetRevisionLabels();
   try{
-    try{base=readEndpoint(credential?.id??$("endpoint").value);}catch{throw Error("HTTPS API 주소를 /quantlab-api까지 입력하세요.");}
-    token=readToken(credential?.password??$("token").value);let c;
-    try{c=await api("/v1/catalog");}catch(e){if(e instanceof TypeError)throw Error("서버에 연결할 수 없습니다. API 주소 또는 네트워크를 확인하세요.");if(e.httpStatus===401||e.message==="인증이 필요합니다.")throw Error("토큰 인증 실패: 저장된 비밀번호를 확인하고 다시 입력하세요.");throw e;}
+    try{base=readEndpoint(device?.endpoint??$("endpoint").value);}catch{throw Error("HTTPS API 주소를 /quantlab-api까지 입력하세요.");}
+    token=readToken(device?.token??$("token").value);let c;
+    try{c=await api("/v1/catalog");}catch(e){if(e instanceof TypeError)throw Error("서버에 연결할 수 없습니다. API 주소 또는 네트워크를 확인하세요.");if(e.httpStatus===401||e.message==="인증이 필요합니다."){const denied=Error("토큰 인증 실패: 접근 토큰을 확인해 다시 입력하세요.");denied.invalidToken=true;throw denied;}throw e;}
     if(!Array.isArray(c.strategies)||!Array.isArray(c.symbols)||!Array.isArray(c.indicators))throw Error("API 주소의 응답이 올바르지 않습니다. /quantlab-api까지 확인하세요.");
     preview=false;openTrackHistory=null;strategySources={};
     try{const links=await api("/v1/strategy-sources");if(links?.sources&&typeof links.sources==="object")strategySources=links.sources;}catch{}
     showCatalog(c);$("endpoint").value=base;$("token").value="";showLiveDbVersion(c.data_version);loginStatus("연결 성공 · "+c.latest,"success");$("connect").open=false;status("최신 수집 거래일 "+c.latest);clearMarketStatus();$("market-latest").textContent=c.latest||"—";void refreshMarketStatus(true);
-    if(!credential&&$("remember").checked&&credentialAvailable()){
-      // The browser password manager, never application storage, keeps the secret.
-      try{await navigator.credentials.store(new PasswordCredential({id:base,password:token,name:"Like it Quant Lab"}));}catch{}
+    if(!device){
+      try{
+        if($("remember").checked)await storeQuantLabLogin(base,token);
+        else await forgetQuantLabLogin();
+      }catch{loginStatus("연결 성공 · 이 기기에 자동 연결을 저장하지 못했어요.","success");}
     }
   }catch(e){
     resetRevisionLabels();token="";catalog=null;clearMarketStatus();strategySources={};$("strategy").disabled=true;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;setRunDisabled(true);
     loginStatus(e.message,"error");$("connection").textContent="연결 실패";$("connection").title="";$("connect").open=true;
-    if(credential){$("token").value="";try{await navigator.credentials.preventSilentAccess();}catch{}}
-  }finally{button.disabled=false;$("disconnect").disabled=false;if(trackingView==="tracking")void loadTracking();}
+    if(device){$("token").value="";if(e.invalidToken){try{await forgetQuantLabLogin();}catch{}}}
+  }finally{button.disabled=false;$("disconnect").disabled=false;$("remember").disabled=false;if(trackingView==="tracking")void loadTracking();}
 }
-$("connect-form").onsubmit=e=>{e.preventDefault();writeRemember();void login();};
-$("remember").checked=readRemember();
-$("remember").onchange=()=>{writeRemember();if(!$("remember").checked&&navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});};
-$("disconnect").onclick=()=>{
-  if(runBusy||saveBusy||trackingBusy)return;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;writeRemember();resetRevisionLabels();token="";base="";catalog=null;clearMarketStatus();strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
+$("disconnect").onclick=async()=>{
+  if(runBusy||saveBusy||trackingBusy)return;++loginIntent;clearHistory();restoredDraft=null;retentionViews.clear();$("remember").checked=false;resetRevisionLabels();token="";base="";catalog=null;clearMarketStatus();strategySources={};options=null;optionSeq++;active=null;full=null;pins=[];
   $("token").value="";$("strategy").disabled=true;setRunDisabled(true);
   $("report").hidden=true;$("empty").hidden=false;$("switch-editor").hidden=true;$("individual-editor").hidden=true;$("preset-panel").hidden=true;$("pin").disabled=true;$("print").disabled=true;
-  $("connection").textContent="미연결";$("connection").title="";$("connect").open=true;loginStatus("자동 연결 해제 완료. 저장된 비밀번호는 브라우저 비밀번호 관리자에서 삭제할 수 있습니다.","success");status("");
-  if(navigator.credentials?.preventSilentAccess)void navigator.credentials.preventSilentAccess().catch(()=>{});
+  $("connection").textContent="미연결";$("connection").title="";$("connect").open=true;status("");
   clearTracks();
+  $("login").disabled=true;$("disconnect").disabled=true;
+  try{await forgetQuantLabLogin();loginStatus("퀀트랩 연결을 끊고 이 기기의 자동 연결을 지웠어요.","success");}
+  catch{loginStatus("연결은 끊었지만 자동 연결 삭제를 확인하지 못했어요. 다시 시도해 주세요.","error");}
+  finally{$("login").disabled=false;$("disconnect").disabled=false;}
 };
-async function restoreBrowserCredential(){
-  if(!$("remember").checked||!credentialAvailable())return;
+$("connect-form").onsubmit=e=>{e.preventDefault();void login();};
+for(const id of ["endpoint","token","remember"])$(id).addEventListener("input",()=>{++loginIntent;});
+$("remember").onchange=async()=>{
+  if($("remember").checked)return;
+  $("login").disabled=true;
+  try{await forgetQuantLabLogin();}
+  catch{loginStatus("자동 연결 삭제를 확인하지 못했어요. 다시 시도해 주세요.","error");}
+  finally{$("login").disabled=false;}
+};
+async function restoreDeviceLogin(){
+  const attempt=loginIntent;
+  let timer;
   try{
-    const credential=await navigator.credentials.get({password:true,mediation:"silent"});
-    // Do not overwrite a manual login or send a restored password to an edited endpoint.
-    if(credential?.type==="password"&&$("remember").checked&&!token&&!$("login").disabled&&(!$("endpoint").value||$("endpoint").value===credential.id)&&(!$("token").value||$("token").value===credential.password)){$("endpoint").value=credential.id;await login(credential);}
-  }catch{}
+    loginStatus("이 기기의 퀀트랩 자동 연결 확인 중…","pending");
+    const saved=await Promise.race([readQuantLabLogin(),new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2000);})]);
+    if(attempt!==loginIntent){if(!$("login").disabled&&!token)loginStatus("","");return;}
+    if(!saved){loginStatus("자동 연결을 쓰려면 이 기기에서 한 번 연결해 주세요.","");return;}
+    $("remember").checked=true;
+    await login(saved,attempt);
+  }catch{
+    if(attempt===loginIntent)loginStatus("저장된 자동 연결을 불러오지 못했어요. 직접 연결해 주세요.","error");
+  }finally{clearTimeout(timer);}
 }
 $("virtual-first").onchange=updateTierWarning;
 $("strategy").onchange=chooseStrategy;for(const id of ["symbol","signal","period"])$(id).onchange=updateOptions;
@@ -1232,5 +1293,5 @@ async function lookupStored(raw,candidate=null){
 }
 $("history-form").onsubmit=e=>{e.preventDefault();void lookupStored($("history-id").value);};
 
-if(!preview)void restoreBrowserCredential();
+if(!preview)void restoreDeviceLogin();
 
